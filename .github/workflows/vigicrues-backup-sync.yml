@@ -3,7 +3,7 @@ name: Vigicrues backup to Cloudflare
 # Cloudflare workers.dev requires a descriptive application User-Agent (error 1010).
 # Discover active registered user stations from Cloudflare before each signed run.
 # Unavailable stations are retried after a safe cooldown without blocking others.
-# Transient Vigicrues timeouts/5xx are retried up to three times within a run.
+# Transient Vigicrues timeouts/5xx are retried up to five times, with alternate routes.
 # Permanent errors or exhausted retries still fail the run to preserve outage visibility.
 
 on:
@@ -37,5 +37,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Check backup retry regression tests
+        run: python3 -m unittest discover -s scripts/tests -p 'test_sync_vigicrues_backup.py' -v
       - name: Discover active stations, fetch usable Vigicrues data and upload signed snapshots
         run: python3 scripts/sync_vigicrues_backup.py

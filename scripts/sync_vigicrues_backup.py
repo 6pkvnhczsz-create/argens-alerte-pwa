@@ -27,8 +27,9 @@ MAX_REQUEST_WORKERS = 8
 VALID_HISTORY_SECONDS = 2 * 24 * 3600  # Enough for rate calculations and recent chart history.
 # An upstream timeout must not turn a single delayed response into an Actions failure.
 # After bounded retries the job still fails, so persistent backup outages remain visible.
-VIGICRUES_MAX_ATTEMPTS = 3
-VIGICRUES_RETRY_PAUSES_SECONDS = (2, 5)
+VIGICRUES_MAX_ATTEMPTS = 5
+VIGICRUES_TIMEOUT_SECONDS = 30
+VIGICRUES_RETRY_PAUSES_SECONDS = (2, 5, 10, 20)
 VIGICRUES_TRANSIENT_HTTP = {408, 429, 500, 502, 503, 504, 520, 522, 524}
 
 
@@ -92,9 +93,14 @@ def active_station_codes(token):
 
 def fetch_vigicrues_with_retries(url, code):
     """Retry only transient official-Vigicrues transport failures; never fake data."""
-    for attempt in range(1, VIGICRUES_MAX_ATTEMPTS + 1):
+    # Alternate documented/legacy JSON routes, retaining default millisecond timestamps.
+    # Hub'Eau is already the primary source; never relabel it as a Vigicrues backup.
+    canonical, separator, query = url.partition("?")
+    endpoints = (url, url, canonical + "/index.php" + separator + query,
+                 canonical + "/" + separator + query, url)
+    for attempt, endpoint in enumerate(endpoints, 1):
         try:
-            return http_json(url, timeout=16)
+            return http_json(endpoint, timeout=VIGICRUES_TIMEOUT_SECONDS)
         except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
             # HTTPError extends URLError, but 403/404 and other permanent HTTP
             # responses must be handled by the station-specific unavailable logic.
@@ -104,10 +110,13 @@ def fetch_vigicrues_with_retries(url, code):
             else:
                 transient = True
                 reason = type(error).__name__
+            # A missing legacy route does not prove that the station is unavailable.
+            if endpoint != url and not transient:
+                transient = True
             if not transient or attempt >= VIGICRUES_MAX_ATTEMPTS:
                 raise
             delay = VIGICRUES_RETRY_PAUSES_SECONDS[attempt - 1]
-            print(f"BACKUP RETRY {code}: {reason}, attempt {attempt + 1}/"
+            print(f"BACKUP RETRY {code}: {reason}, route {urllib.parse.urlsplit(endpoint).path}, attempt {attempt + 1}/"
                   f"{VIGICRUES_MAX_ATTEMPTS} after {delay}s", flush=True)
             time.sleep(delay)
 
@@ -157,17 +166,26 @@ def load_vigicrues_station(code, now):
     return {"station": code, "collectedAt": int(now.timestamp() * 1000), "readings": readings}
 
 
+def fresh_identity(token):
+    try:
+        expiry = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "==="))["exp"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        return token  # Test doubles; actual tokens were validated by github_identity.
+    return github_identity() if expiry <= time.time() + 30 else token
+
+
 def handle_station(code, token):
     now = dt.datetime.now(dt.timezone.utc)
     try:
         snapshot = load_vigicrues_station(code, now)
     except UnusableSeries as error:
         # This does not mark the station healthy; it schedules a later retry.
-        response = signed_json(UNAVAILABLE_URL, token, {"station": code, "reason": error.reason})
+        response = signed_json(UNAVAILABLE_URL, fresh_identity(token), {"station": code, "reason": error.reason})
         if response.get("ok") is not True:
             raise RuntimeError("Cloudflare did not accept unavailable report")
         return {"station": code, "state": "unavailable", "reason": error.reason}
-    reply = signed_json(SYNC_URL, token, snapshot)
+    # OIDC tokens are short-lived. Refresh before writing after long fetches.
+    reply = signed_json(SYNC_URL, fresh_identity(token), snapshot)
     if reply.get("ok") is not True or reply.get("station") != code:
         raise RuntimeError("Cloudflare did not confirm stored snapshot")
     return {"station": code, "state": "stored",

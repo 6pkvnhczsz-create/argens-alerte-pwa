@@ -144,5 +144,23 @@ export async function storedVigicruesObservations(db,code,{limit=100,now=Date.no
  const verified=parseSnapshotPayload({station:code,collectedAt:now,readings:recent.map(x=>[x.time,x.mm])},now);
  return {source:'vigicrues',transport:'github-actions',points:verified.slice(0,Math.min(limit,700)),receivedAt:new Date(row.received_ms).toISOString()};
 }
+// Read-only delivery diagnostics: receipt time and actual observation time
+// are deliberately separate. Never use these statuses to calculate flood alerts.
+export function classifyBackupDelivery(row,now=Date.now()){
+ const received=row?.received_ms,observed=row?.latest_ms;
+ const valid=t=>Number.isSafeInteger(t)&&t>0&&t<=now+FUTURE_TOLERANCE_MS;
+ const receivedAt=valid(received)?new Date(received).toISOString():null;
+ const observedAt=valid(observed)?new Date(observed).toISOString():null;
+ const status=!receivedAt||!observedAt?'missing':
+  now-received>MAX_STORE_AGE_MS||now-observed>3*3600000?'stale':
+  now-received>30*60000||now-observed>60*60000?'delayed':'current';
+ return {status,receivedAt,observedAt};
+}
+export async function backupDeliveryStatus(db,code,{now=Date.now()}={}){
+ if(!db||!isUsableStation(code))throw Error('Backup status unavailable');
+ if(!await isActiveBackupStation(db,code))return classifyBackupDelivery(null,now);
+ const row=await db.prepare('SELECT latest_ms,received_ms FROM vigicrues_backup_snapshots WHERE station_code=?').bind(code).first();
+ return classifyBackupDelivery(row,now);
+}
 export const SNAPSHOT_MAX_BODY=MAX_INGEST_BYTES;
 export const SNAPSHOT_AUDIENCE=AUDIENCE;

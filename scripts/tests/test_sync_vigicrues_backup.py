@@ -74,8 +74,29 @@ class StationSyncTests(unittest.TestCase):
             with patch.object(sync.time, 'sleep') as wait:
                 with self.assertRaises(urllib.error.URLError):
                     sync.load_vigicrues_station(STATION_A, NOW)
-        self.assertEqual(mocked.call_count, 3)
-        self.assertEqual(wait.call_count, 2)
+        self.assertEqual(mocked.call_count, 5)
+        self.assertEqual([call.args[0] for call in wait.call_args_list], [2, 5, 10, 20])
+        self.assertTrue(all(call.kwargs['timeout'] == 30 for call in mocked.call_args_list))
+
+    def test_alternate_official_route_after_two_timeouts(self):
+        timed_out = urllib.error.URLError('timed out')
+        with patch.object(sync, 'http_json', side_effect=[
+                timed_out, timed_out, sample(STATION_A)]) as mocked:
+            with patch.object(sync.time, 'sleep'):
+                snap = sync.load_vigicrues_station(STATION_A, NOW)
+        self.assertEqual(snap['readings'][0][1], 1440)
+        self.assertIn('/observations.json/index.php?', mocked.call_args_list[2].args[0])
+        self.assertIn('CdStationHydro='+STATION_A, mocked.call_args_list[2].args[0])
+
+    def test_missing_legacy_route_does_not_stop_canonical_retry(self):
+        timeout = urllib.error.URLError('timed out')
+        missing = urllib.error.HTTPError('https://www.vigicrues.gouv.fr',404,'Not found',{},None)
+        with patch.object(sync,'http_json',side_effect=[timeout,timeout,missing,missing,sample(STATION_A)]) as mocked:
+            with patch.object(sync.time,'sleep'):
+                snap=sync.load_vigicrues_station(STATION_A,NOW)
+        self.assertEqual(snap['station'],STATION_A)
+        self.assertEqual(mocked.call_count,5)
+        self.assertIn('/observations.json?',mocked.call_args.args[0])
 
     def test_transient_http_503_retries_then_succeeds(self):
         unavailable = urllib.error.HTTPError('https://www.vigicrues.gouv.fr', 503,

@@ -5,7 +5,7 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { runGardenBridge } from './garden-bridge.mjs';
 import { getHydroObservations, readVigicruesObservations, validHydroStation } from './water-sources.mjs';
-import { verifyGitHubActionToken, ingestSnapshot, storedVigicruesObservations, activeBackupStationCodes, markVigicruesUnavailable, SNAPSHOT_MAX_BODY } from './vigicrues-snapshot.mjs';
+import { verifyGitHubActionToken, ingestSnapshot, storedVigicruesObservations, activeBackupStationCodes, markVigicruesUnavailable, backupDeliveryStatus, SNAPSHOT_MAX_BODY } from './vigicrues-snapshot.mjs';
 import { translateFeedbackRecord } from './feedback-translation.mjs';
 import { refreshEarlySignals, loadEarlySignals, fetchOfficialVigilance, fetchRainArea, fetchRainForecast, RAIN_AREAS, EARLY_SIGNALS_STATION, UPSTREAM_STATIONS } from './early-signals.mjs';
 import { verifyRadarWorkflowToken, fetchOfficialRadarH5, readRadarFrame, storeRadarFrame } from './radar-map.mjs';
@@ -1396,6 +1396,15 @@ export default {
     console.error('Signed Vigicrues snapshot storage failed:',reason);
     return json(request,{error:'Snapshot rejected or storage unavailable',stage:'storage',reason},422);
    }
+  }
+  // Independent, read-only snapshot status even while Hub'Eau is healthy.
+  if(url.pathname==='/api/vigicrues-backup-status'&&request.method==='GET'){
+   const origin=request.headers.get('Origin');
+   if(origin&&!ALLOWED_ORIGINS.has(origin))return json(request,{error:'Origin not allowed'},403);
+   const code=url.searchParams.get('station');
+   if(!validHydroStation(code))return json(request,{error:'Invalid station'},400);
+   try{return json(request,{ok:true,station:code,...await backupDeliveryStatus(env.DB,code)})}
+   catch(e){return json(request,{ok:false,error:'Backup status unavailable'},503)}
   }
   // PWA uses this only when direct Hub'Eau observations are unavailable.
   if(url.pathname==='/api/vigicrues-backup'&&request.method==='GET'){

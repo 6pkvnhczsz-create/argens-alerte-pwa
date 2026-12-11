@@ -11,6 +11,17 @@ on:
       - 'push-worker/test/vigicrues-snapshot.test.mjs'
       - 'scripts/sync_vigicrues_backup.py'
       - '.github/workflows/vigicrues-backup-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'push-worker/src/vigicrues-snapshot.mjs'
+      - 'push-worker/src/index.js'
+      - 'scripts/tests/**'
+      - 'scripts/sync_vigicrues_backup.py'
+      - 'push-worker/test/**'
+      - 'index.html'
+      - 'sw.js'
+      - '.github/workflows/vigicrues-backup-tests.yml'
   workflow_dispatch:
 
 permissions:
@@ -28,4 +39,4 @@ jobs:
       - name: Test dynamic station selection and per-station payloads
         run: python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
       - name: Test backup verification, data freshness, and primary-fallback routing
-        run: node --test push-worker/test/vigicrues-snapshot.test.mjs push-worker/test/water-sources.test.mjs
+        run: node --test push-worker/test/vigicrues-snapshot.test.mjs push-worker/test/water-sources.test.mjs push-worker/test/backup-delivery-status.test.mjs
