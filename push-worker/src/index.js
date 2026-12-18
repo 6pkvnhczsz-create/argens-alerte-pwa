@@ -1,3 +1,4 @@
+import {rainReport} from "../../rain-report.mjs";
 // Argens Alerte — independent Cloudflare Worker backend
 // Requires DB D1 binding, VAPID_PRIVATE_KEY secret, VAPID_PUBLIC_KEY and VAPID_SUBJECT vars.
 
@@ -649,6 +650,13 @@ async function archiveLocalRain(env){
  const stamp=Date.parse(r?.checkedAt||'');
  const ok=r?.ok===true&&Number.isFinite(stamp)&&Math.abs(Date.now()-stamp)<300000&&Number.isFinite(r.todayMm);
  await db.prepare('INSERT INTO local_rain_archive(slot,checked_at,today_mm,yesterday_mm,raining,status) VALUES(?,?,?,?,?,?) ON CONFLICT(slot) DO UPDATE SET checked_at=excluded.checked_at,today_mm=excluded.today_mm,yesterday_mm=excluded.yesterday_mm,raining=excluded.raining,status=excluded.status WHERE local_rain_archive.status<>\'ok\'').bind(slot,Number.isFinite(stamp)?stamp:null,ok?r.todayMm:null,ok&&Number.isFinite(r.yesterdayMm)?r.yesterdayMm:null,ok&&typeof r.raining==='boolean'?Number(r.raining):null,ok?'ok':'missing').run();
+ // Publish only derived display data. Never gate alerts on Garden availability.
+ try{
+  const now=Date.now(),since=now-80*3600000;
+  const read=async table=>(await db.prepare('SELECT * FROM '+table+' WHERE checked_at>=? ORDER BY checked_at').bind(since).all()).results||[];
+  const {summary}=rainReport(await read('local_rain_history'),await read('local_rain_archive'),now);
+  await env.SMART_GARDEN_MONITOR.storeRainSummary(summary);
+ }catch(e){console.error('Rain display sync failed',String(e))}
  await persistRainIntervals(db);
 }
 async function persistRainIntervals(db){
