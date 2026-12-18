@@ -8,6 +8,7 @@ const valid=n=>Number.isFinite(n)&&n>=0&&n<=500;
 const round=n=>Math.round(n*1000)/1000;
 
 export function rainReport(history,live,now){
+ const spans=[];
  const points=new Map(),bins=new Map(),daily=new Map();
  function add(p,priority){
   const at=p.checked_at;
@@ -33,6 +34,7 @@ export function rainReport(history,live,now){
  function span(a,b,mm){
   if(b<=a||mm<-.001)return;
   mm=Math.max(0,round(mm));
+  spans.push({a,b,mm});
   // Across a boundary only zero rain can be split without estimating.
   if(hour(a)===hour(b-1))credit(bins,hour(a),b-a,mm);
   else if(!mm)for(let t=a;t<b;t=hour(t)+H)credit(bins,hour(t),Math.min(b,hour(t)+H)-t,0);
@@ -82,5 +84,5 @@ export function rainReport(history,live,now){
  const get=d=>({mm:daily.get(d)?.mm??null,partial:daily.get(d)?.partial??true});
  const rolling=Object.fromEntries(windows.map(w=>[w.h,total(w,w.h*12,stale)]));
  const summary={date:day(now),stamp:stamp??null,today:get(day(now)),yesterday:get(yesterday),last24:rolling[24]};
- return {first,end,bins,daily,rolling,summary,stale};
+ return {spans,first,end,bins,daily,rolling,summary,stale};
 }
