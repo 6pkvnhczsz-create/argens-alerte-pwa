@@ -1,3 +1,4 @@
+import {rainReport} from "../../rain-report.mjs";
 import {FORECAST_SHADOW_PAGE, getForecastShadowStatus, syncForecastRain, probeForecastRain, backfillForecastRain} from './forecast-shadow.js';
 import {FORECAST_SHADOW_I18N_SCRIPT} from './forecast-shadow-i18n.js';
 import {forecastCronPlan} from './forecast-shadow-schedule.js';
@@ -72,22 +73,17 @@ export default {
    const day=t=>new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit'}).format(t);
    const fmt=t=>new Date(t).toLocaleString('de-DE',{timeZone:'Europe/Paris'});
    const num=n=>Number.isFinite(n)?n.toLocaleString('de-DE',{maximumFractionDigits:2}):'–';
-   const samples=[];for(let i=1;i<rain.length;i++){const a=rain[i-1],b=rain[i];if(b.slot<start||a.status!=='ok'||b.status!=='ok'||!Number.isFinite(a.today_mm)||!Number.isFinite(b.today_mm)||b.slot-a.slot!==300000||day(a.checked_at)!==day(b.checked_at)||b.today_mm<a.today_mm)continue;samples.push({t:b.slot,mm:b.today_mm-a.today_mm});}
-   const historicIntervals=[];for(let i=1;i<historical.length;i++){const a=historical[i-1],b=historical[i],dt=b.checked_at-a.checked_at;if(a.checked_at<start||dt<20*60000||dt>40*60000||day(a.checked_at)!==day(b.checked_at)||b.today_mm<a.today_mm)continue;historicIntervals.push({from:a.checked_at,t:b.checked_at,mm:b.today_mm-a.today_mm});}
-   // Snap observations to nominal five-minute boundaries only within two minutes.
-   // Prefer live observations at the same boundary; never sum overlapping intervals.
-   const points=new Map();
-   const add=(stamp,mm,source,yesterday)=>{const t=Math.round(stamp/300000)*300000;if(!Number.isFinite(stamp)||!Number.isFinite(mm)||Math.abs(t-stamp)>120000)return;const old=points.get(t);if(!old||source==='live')points.set(t,{t,mm,source,yesterday});};
-   for(const r of historical)add(r.checked_at,r.today_mm,'history',r.yesterday_mm);
-   for(const r of rain)if(r.status==='ok')add(r.checked_at,r.today_mm,'live',r.yesterday_mm);
-   const ordered=[...points.values()].sort((a,b)=>a.t-b.t);
-   const intervals=await exists('local_rain_intervals')?(await env.DB.prepare("SELECT * FROM local_rain_intervals ORDER BY start_at").all()).results||[]:[];
-   const bins=new Map();
-   for(const p of intervals){
-    if(!Number.isFinite(p.mm)||p.end_at>now)continue;
-    const t=Math.floor(p.start_at/3600000)*3600000;
-    const bin=bins.get(t)||{t,mm:0,n:0};bin.mm+=p.mm;bin.n+=(p.end_at-p.start_at)/300000;bins.set(t,bin);
-   }
+   const {first,end,bins,daily,rolling:totals,summary,stale}=rainReport(historical,rain,now);
+   const amount=v=>v?.mm==null?'–':num(v.mm)+' mm'+(v.partial?' (Datenlücke)':'');
+   const dailyLabel=d=>amount(daily.get(d))+(d===day(now)?' (bis jetzt)':'');
+   const rolling=h=>amount(totals[h]);
+   const hourLabel=(t,b)=>{
+    const running=t<=now&&now<t+3600000;
+    if(!b)return running&&!stale&&end===t?'läuft':'–';
+    const gap=running?stale||b.n!==(end-t)/300000:b.n!==12;
+    return num(b.mm)+' mm'+(gap?' (Datenlücke)':running?' (läuft)':'');
+   };
+
    const visibleBins=[...bins.values()].filter(b=>b.t>=start&&b.t<now);
    const complete=visibleBins.filter(b=>b.n===12),peak=complete.slice().sort((a,b)=>b.mm-a.mm)[0];
    const latest=rain.filter(r=>r.status==='ok').at(-1),fresh=latest&&now-latest.checked_at<900000&&day(latest.checked_at)===day(now);
@@ -98,35 +94,28 @@ export default {
    const paths=segments.map(s=>'<polyline points="'+s.join(' ')+'" fill="none" stroke="#087f91" stroke-width="2"/>').join('');
    const labels=[0,.25,.5,.75,1].map(v=>'<text x="'+(50+700*v)+'" y="335" text-anchor="middle" font-size="10">'+new Date(start+(now-start)*v).toLocaleString('de-DE',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+'</text>').join('');
    const clock=t=>new Date(t).toLocaleTimeString('de-DE',{timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit'});
-   // Sum exactly the displayed hourly intervals; sensor day counters may use another reset boundary.
-   const daily=new Map();
-   for(let t=Math.floor(now/3600000)*3600000;t+3600000>archiveStart;t-=3600000){
-    const d=day(t),v=daily.get(d)||{mm:0,n:0,complete:0,hours:0},bin=bins.get(t);
-    v.hours++;if(bin){v.mm+=bin.mm;v.n++;if(bin.n===12)v.complete++;}daily.set(d,v);
-   }
-   const rolling=h=>{const end=Math.floor(now/300000)*300000,begin=end-h*3600000;let mm=0,covered=0;for(const p of intervals){if(p.start_at<begin||p.end_at>end||!Number.isFinite(p.mm))continue;mm+=p.mm;covered+=p.end_at-p.start_at;}return covered?num(mm)+' mm'+(covered<h*3600000?' (teilw.)':''):'–';};
-   const dailyLabel=d=>{const v=daily.get(d);return v?.n?num(v.mm)+' mm'+(d===day(now)?' (bis jetzt'+(v.complete<v.hours-1?' · teilw.':'')+')':v.hours!==24||v.complete!==v.hours?' (teilw.)':''):'–';};
+
    const archiveDays=new Map();
-   const first=intervals[0]?.start_at;
+
    if(Number.isFinite(first)){
     const firstDay=day(first);
     for(let t=Math.floor(now/3600000)*3600000;day(t)>=firstDay;t-=3600000){
      const d=day(t),v=archiveDays.get(d)||{hours:[],mm:0,covered:0,expected:0,peak:null};
-     const bin=bins.get(t),expected=Math.max(0,Math.min(3600000,now-t))/300000;
+     const bin=bins.get(t),expected=Math.max(0,Math.min(3600000,(stale?now:end)-t))/300000;
      v.hours.push({t,bin});v.expected+=expected;
      if(bin){v.mm+=bin.mm;v.covered+=bin.n;if(bin.n===12&&(!v.peak||bin.mm>v.peak.mm))v.peak=bin;}
      archiveDays.set(d,v);
     }
    }
    const archiveTable=[...archiveDays].map(([d,v])=>{
-    const coverage=v.expected?Math.min(100,Math.floor(v.covered/v.expected*100)):0;
+    const coverage=v.expected?Math.min(100,Math.floor((daily.get(d)?.n||0)/v.expected*100)):0;
     const label=new Date(v.hours[0].t).toLocaleDateString('de-DE',{timeZone:'Europe/Paris',weekday:'short',day:'2-digit',month:'2-digit',year:'numeric'});
-    const detail=v.hours.map(({t,bin})=>'<tr><td>'+clock(t)+' – '+clock(t+3600000)+'</td><td>'+ (bin?num(bin.mm)+' mm'+(bin.n!==12?' (teilw.)':''):'–')+'</td></tr>').join('');
-    return '<tr><td><details><summary style="cursor:pointer">'+label+'</summary><table>'+detail+'</table></details></td><td>'+ (v.covered?num(v.mm)+' mm':'–')+'</td><td>'+ (v.peak?num(v.peak.mm)+' mm · '+clock(v.peak.t):'–')+'</td><td>'+coverage+' %'+(d===day(now)?' · laufend':'')+'</td></tr>';
+    const detail=v.hours.map(({t,bin})=>'<tr><td>'+clock(t)+' – '+clock(t+3600000)+'</td><td>'+ hourLabel(t,bin)+'</td></tr>').join('');
+    return '<tr><td><details><summary style="cursor:pointer">'+label+'</summary><table>'+detail+'</table></details></td><td>'+ amount(daily.get(d))+'</td><td>'+ (v.peak?num(v.peak.mm)+' mm · '+clock(v.peak.t):'–')+'</td><td>'+coverage+' %'+(d===day(now)?' · laufend':'')+'</td></tr>';
    }).join('');
    let lastDay='';
-   const table=Array.from({length:hours+1},(_,i)=>Math.floor(now/3600000)*3600000-i*3600000).filter(t=>t+3600000>start).map(t=>{const b=bins.get(t),date=day(t),head=date!==lastDay?'<tr style="background:#eef6f8"><th>'+new Date(t).toLocaleDateString('de-DE',{timeZone:'Europe/Paris',weekday:'long',day:'2-digit',month:'2-digit'})+'</th><th style="text-align:right">Gesamt: '+dailyLabel(date)+'</th></tr>':'';lastDay=date;return head+'<tr><td>'+clock(t)+' – '+clock(t+3600000)+'</td><td style="text-align:right;white-space:nowrap">'+(b?num(b.mm)+' mm'+(b.n!==12?' <small>(teilw.)</small>':''):'–')+'</td></tr>';}).join('');
-   const html='<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lokaler Niederschlag</title><style>body{font:16px system-ui;color:#163447;max-width:850px;margin:auto;padding:18px}section{border:1px solid #dce9ed;border-radius:14px;padding:14px;margin:14px 0}a{color:#087f91;margin-right:12px}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:8px;border-bottom:1px solid #ddd}svg{width:100%;height:auto}</style><a href="/forecast-models">← Modellvergleich</a><h1>Lokaler Niederschlag · Homematic IP</h1><nav style="display:flex;gap:8px;flex-wrap:wrap;margin:16px 0">'+[24,48,72].map(h=>'<a href="/local-rain?hours='+h+'" '+(h===hours?'aria-current="page"':'')+' style="display:inline-block;padding:10px 14px;border:1px solid #087f91;border-radius:10px;text-decoration:none;margin:0;'+(h===hours?'background:#087f91;color:white;font-weight:700':'background:#eef6f8;color:#087f91')+'">'+h+' Stunden</a>').join('')+'</nav><p>Aktiver Zeitraum: letzte '+hours+' Stunden · '+fmt(start)+' bis '+fmt(now)+'</p><p>Regenarchiv: '+(rain.some(r=>r.slot>=start)?'Erster verfügbarer Messwert im Zeitraum: '+fmt(rain.find(r=>r.slot>=start).slot):'Noch keine Messwerte im gewählten Zeitraum.')+' Historische Smart-Garden-Messwerte: '+historical.filter(r=>r.checked_at>=start).length+' im gewählten Zeitraum.</p><p>Historischer Import: '+(importStatus?({ok:'Erfolgreich',empty:'Keine gültigen Quelldaten',error:'Fehler beim Abruf oder Speichern'}[importStatus.status]||'Unbekannt')+' · '+fmt(importStatus.checked_at)+' · '+Number(importStatus.received||0)+' empfangene Messwerte':'Noch kein protokollierter Importlauf')+'</p><section><h2>Regen seit Mitternacht</h2><h1>'+(daily.get(day(now))?.n?dailyLabel(day(now)):'Keine Archivdaten')+'</h1><p>Archivsummen: '+[6,12,24,48,72].map(h=>h+' h: '+rolling(h)).join(' · ')+'</p><p>Letzte erfolgreiche Abfrage: '+(latest?fmt(latest.checked_at):'–')+'</p><p>Stärkste vollständig erfasste Stunde: '+(peak?num(peak.mm)+' mm · '+fmt(peak.t):'Noch keine vollständige Stunde')+'</p></section><section><h2>Regen und Pegel auf gemeinsamer Zeitachse</h2><svg viewBox="0 0 800 350" role="img" aria-label="Regen und Pegelverlauf"><text x="50" y="25">Regen je Stunde (mm), Skala 0–'+num(maxRain)+'</text><path d="M50 50V150H750" fill="none" stroke="#aaa"/>'+bars+'<text x="50" y="190">Pegel (m), Skala 0–'+num(maxRiver)+'</text><path d="M50 210V310H750" fill="none" stroke="#aaa"/>'+paths+labels+'</svg><p>'+visibleBins.length+' Stunden mit Regenmessungen · '+river.length+' Pegelwerte. Leere Bereiche sind keine bestätigten Nullwerte. Summen aus dauerhaft gespeicherten Regenintervallen. Zählerresets werden nur bei eindeutigen Zählerständen rekonstruiert.</p></section><section><h2>Stündliche Regenmengen</h2><table><tr><th>Uhrzeit</th><th style="text-align:right">Regen</th></tr>'+table+'</table><p>– = keine Daten; teilw. = unvollständige Stunde. Messzeitpunkte bis zwei Minuten neben dem Raster werden gerundet; keine Verteilung auf unbekannte Intervalle.</p></section><section><h2>Historisches Niederschlagsarchiv</h2><p>Alle archivierten Kalendertage · unabhängig von der Zeitraumauswahl. Datum anklicken für Stundenwerte. Abdeckung bezieht sich auf die verstrichene Tageszeit; fehlende Intervalle sind keine Nullwerte.</p><div style="overflow-x:auto"><table><tr><th>Datum</th><th>Gesamt</th><th>Stärkste volle Stunde</th><th>Abdeckung</th></tr>'+archiveTable+'</table></div></section><p>Nur interne Beobachtung. Eine zeitliche Verzögerung wird erst nach ausreichender Datengrundlage ausgewertet.</p></html>';
+   const table=Array.from({length:hours+1},(_,i)=>Math.floor(now/3600000)*3600000-i*3600000).filter(t=>t+3600000>start).map(t=>{const b=bins.get(t),date=day(t),head=date!==lastDay?'<tr style="background:#eef6f8"><th>'+new Date(t).toLocaleDateString('de-DE',{timeZone:'Europe/Paris',weekday:'long',day:'2-digit',month:'2-digit'})+'</th><th style="text-align:right">Gesamt: '+dailyLabel(date)+'</th></tr>':'';lastDay=date;return head+'<tr><td>'+clock(t)+' – '+clock(t+3600000)+'</td><td style="text-align:right;white-space:nowrap">'+hourLabel(t,b)+'</td></tr>';}).join('');
+   const html='<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lokaler Niederschlag</title><style>body{font:16px system-ui;color:#163447;max-width:850px;margin:auto;padding:18px}section{border:1px solid #dce9ed;border-radius:14px;padding:14px;margin:14px 0}a{color:#087f91;margin-right:12px}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:8px;border-bottom:1px solid #ddd}svg{width:100%;height:auto}</style><a href="/forecast-models">← Modellvergleich</a><h1>Lokaler Niederschlag · Homematic IP</h1><nav style="display:flex;gap:8px;flex-wrap:wrap;margin:16px 0">'+[24,48,72].map(h=>'<a href="/local-rain?hours='+h+'" '+(h===hours?'aria-current="page"':'')+' style="display:inline-block;padding:10px 14px;border:1px solid #087f91;border-radius:10px;text-decoration:none;margin:0;'+(h===hours?'background:#087f91;color:white;font-weight:700':'background:#eef6f8;color:#087f91')+'">'+h+' Stunden</a>').join('')+'</nav><p>Aktiver Zeitraum: letzte '+hours+' Stunden · '+fmt(start)+' bis '+fmt(now)+'</p><p>Regenarchiv: '+(rain.some(r=>r.slot>=start)?'Erster verfügbarer Messwert im Zeitraum: '+fmt(rain.find(r=>r.slot>=start).slot):'Noch keine Messwerte im gewählten Zeitraum.')+' Historische Smart-Garden-Messwerte: '+historical.filter(r=>r.checked_at>=start).length+' im gewählten Zeitraum.</p><p>Historischer Import: '+(importStatus?({ok:'Erfolgreich',empty:'Keine gültigen Quelldaten',error:'Fehler beim Abruf oder Speichern'}[importStatus.status]||'Unbekannt')+' · '+fmt(importStatus.checked_at)+' · '+Number(importStatus.received||0)+' empfangene Messwerte':'Noch kein protokollierter Importlauf')+'</p><section><h2>Regen seit Mitternacht</h2><h1>'+(daily.get(day(now))?.n?dailyLabel(day(now)):'Keine Archivdaten')+'</h1><p>Gestern: '+amount(summary.yesterday)+' · Letzte 24 Stunden: '+rolling(24)+'</p><p>Weitere Zeiträume: '+[6,12,48,72].map(h=>h+' h: '+rolling(h)).join(' · ')+'</p><p>Letzte erfolgreiche Abfrage: '+(latest?fmt(latest.checked_at):'–')+'</p><p>Stärkste vollständig erfasste Stunde: '+(peak?num(peak.mm)+' mm · '+fmt(peak.t):'Noch keine vollständige Stunde')+'</p></section><section><h2>Regen und Pegel auf gemeinsamer Zeitachse</h2><svg viewBox="0 0 800 350" role="img" aria-label="Regen und Pegelverlauf"><text x="50" y="25">Regen je Stunde (mm), Skala 0–'+num(maxRain)+'</text><path d="M50 50V150H750" fill="none" stroke="#aaa"/>'+bars+'<text x="50" y="190">Pegel (m), Skala 0–'+num(maxRiver)+'</text><path d="M50 210V310H750" fill="none" stroke="#aaa"/>'+paths+labels+'</svg><p>'+visibleBins.length+' Stunden mit Regenmessungen · '+river.length+' Pegelwerte. Leere Bereiche sind keine bestätigten Nullwerte. Summen aus archivierten Zählerständen. Zählerresets werden nur bei eindeutigen Zählerständen rekonstruiert.</p></section><section><h2>Stündliche Regenmengen</h2><table><tr><th>Uhrzeit</th><th style="text-align:right">Regen</th></tr>'+table+'</table><p>– = keine zuordenbaren Daten. Bei Datenlücken ist nur die erfasste Menge angegeben. Messzeiten werden auf fünf Minuten gerundet. Regen über eine Stundengrenze kann in der Tagessumme enthalten sein, auch wenn die Aufteilung unbekannt ist.</p></section><section><h2>Historisches Niederschlagsarchiv</h2><p>Alle archivierten Kalendertage · unabhängig von der Zeitraumauswahl. Datum anklicken für Stundenwerte. Die Abdeckung bezieht sich auf die Tagessumme bis zum letzten Messpunkt. Fehlende Werte zählen nicht als null.</p><div style="overflow-x:auto"><table><tr><th>Datum</th><th>Gesamt</th><th>Stärkste volle Stunde</th><th>Abdeckung</th></tr>'+archiveTable+'</table></div></section><p>Nur interne Beobachtung. Eine zeitliche Verzögerung wird erst nach ausreichender Datengrundlage ausgewertet.</p></html>';
    return new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"}});
   }catch(e){console.error('Local rain dashboard failed',String(e));return new Response('Niederschlagsübersicht derzeit nicht verfügbar',{status:503});}
  }
