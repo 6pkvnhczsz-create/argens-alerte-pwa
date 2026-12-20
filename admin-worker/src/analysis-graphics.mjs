@@ -11,17 +11,19 @@ const time=t=>clock.format(t),day=t=>dayFmt.format(t);
 const mm=n=>finite(n)?amounts.format(n)+' mm':'–';
 const level=n=>finite(n)?heights.format(n/1000)+' m':'–';
 const levelRange=g=>!g?'–':g.low===g.high?level(g.high):heights.format(g.low/1000)+'–'+level(g.high);
+// Round each endpoint to whole centimetres, using the same tie rule as the metre display.
+const displayedCm=mm=>Math.sign(mm)*Math.round(Math.abs(mm)/10);
+const hourlyMetres=mm=>heights.format(displayedCm(mm)/100);
 function hourlyLevel(g){
  if(!g)return '–';
- const value=g.count>1?heights.format(g.first/1000)+' → '+level(g.last):level(g.first);
+ const value=hourlyMetres(g.first)+(g.count>1?' → '+hourlyMetres(g.last):'')+' m';
  return value+(g.gap?' *':'');
 }
 function hourlyChange(g){
  if(!g||g.count<2)return null;
- // Use the original millimetres even when both displayed levels round to the same value.
- const delta=g.last-g.first;
+ const delta=displayedCm(g.last)-displayedCm(g.first);
  const direction=delta>0?'up':delta<0?'down':'flat';
- const text=(delta>0?'+':delta<0?'−':'')+amounts.format(Math.abs(delta)/10)+' cm';
+ const text=(delta>0?'+':delta<0?'−':'')+amounts.format(Math.abs(delta))+' cm';
  return {text,html:`<b class="change ${direction}">${text}</b>`};
 }
 const point=(t,origin)=>localKey(t)===localKey(origin)?time(t):day(t)+' '+time(t);
@@ -137,7 +139,7 @@ export function hourTable(v){
   <div class="hourlist" tabindex="0" role="region" aria-label="Regen und Pegel je Stunde">
    <table><thead><tr><th scope="col">Uhrzeit</th><th scope="col">Regen</th><th scope="col">Pegel</th><th scope="col">Änderung</th></tr></thead><tbody>${rows.join('')}</tbody></table>
   </div>
-  <small>Der Pfeil verbindet den ersten und den letzten Pegelwert der Stunde. Die Änderung wird vor dem Runden berechnet.${gaps?' * bedeutet unvollständig. Ein Strich steht für fehlende Werte.':''}</small>
+  <small>Die Änderung ergibt sich aus dem ersten und letzten angezeigten Pegelwert der Stunde.${gaps?' * bedeutet unvollständig. Ein Strich steht für fehlende Werte.':''}</small>
   ${midnight.length?`<small>Regen über Mitternacht zählt in der Tagessumme zum neuen Tag.</small>`:''}
   ${overlaps.length?`<details><summary>Warum weicht die Tagessumme ab?</summary><p>Bei diesen Messungen fiel Regen über eine Stundengrenze. Wir zählen ihn einmal zum Tag. Wie viel in welche Stunde fiel, bleibt offen.</p><ul>${overlaps.map(o=>`<li>${day(o.a)} ${time(o.a)}–${point(o.b,o.a)} Uhr · ${mm(o.mm)}${o.midnight?' · gezählt am '+day(o.b-1):''}</li>`).join('')}</ul></details>`:''}
  </section>`;

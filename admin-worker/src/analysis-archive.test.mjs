@@ -225,36 +225,39 @@ test('a running hour uses the latest observation so far, preserves gaps and igno
  assert.deepEqual([g.first,g.last],[1800,1760]);
 });
 
-test('hourly changes use measured millimetres, show zero neutrally and leave missing changes blank',async()=>{
+test('hourly changes use the displayed centimetres for the difference and colour, leaving missing changes blank',async()=>{
  const {river,view}=fixture();
  const t=midnight+8*H;
- for(const [minute,value] of [[0,1802],[55,1804],[60,1804],[115,1804],[120,1804],[175,1761]]){
+ for(const [minute,value] of [[0,1802],[55,1804],[60,1804],[115,1805],[120,1804],[175,1761]]){
   river(t+minute*M,value);
  }
  const v=await view(),table=hourTable(v),chart=historyGraphic(v);
  for(const html of [table,chart]){
   assert.match(html,/1,80 → 1,80 m \*/);
+  assert.match(html,/1,80 → 1,81 m \*/);
   assert.match(html,/1,80 → 1,76 m \*/);
   assert.doesNotMatch(html,/\d,\d{3}(?: → | m\b)/);
-  assert.match(html,/<b class="change up">\+0,2 cm<\/b>/);
+  assert.match(html,/<b class="change up">\+1 cm<\/b>/);
   assert.match(html,/<b class="change flat">0 cm<\/b>/);
-  assert.match(html,/<b class="change down">−4,3 cm<\/b>/);
+  assert.match(html,/<b class="change down">−4 cm<\/b>/);
   assert.equal(html.match(/class="change /g).length,3);
   assert.doesNotMatch(html,/NaN|undefined/);
  }
  assert.match(table,/11:00–12:00.*?<td>–<\/td><td>–<\/td><\/tr>/s);
 });
 
-test('hourly readings round single values and both endpoints to two decimals only for display',async()=>{
+test('hourly readings round each endpoint before subtraction while retaining the original measurements',async()=>{
  const {river,view}=fixture();
  river(midnight+9*H,1805);
  river(midnight+9*H+55*M,1771);
  river(now,1749);
  const v=await view('tag=2026-12-20');
+ assert.deepEqual([v.hourly[9].gauge.first,v.hourly[9].gauge.last],[1805,1771]);
+ assert.match(historyGraphic(v),/Pegel 1,81 → 1,77 m \* · Änderung −4 cm/);
  for(const html of [hourTable(v),historyGraphic(v)]){
   assert.match(html,/1,81 → 1,77 m/);
   assert.match(html,/1,75 m/);
-  assert.match(html,/−3,4 cm/);
-  assert.doesNotMatch(html,/1,749|1,805|1,771/);
+  assert.match(html,/<b class="change down">−4 cm<\/b>/);
+  assert.doesNotMatch(html,/1,749|1,805|1,771|−3,4 cm/);
  }
 });
