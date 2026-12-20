@@ -178,3 +178,35 @@ test('hourly table opens directly in descending order, groups days and retains i
  assert.match(nav,/href="#stundenwerte">Stundenwerte/);assert.match(nav,/href="\/rain-events">Regen und Pegel/);
  assert.equal(html.match(/id="stundenwerte"/g).length,1);
 });
+
+test('hourly table and chart follow the first and last readings while the day keeps its extrema',async()=>{
+ const {river,view}=fixture();
+ const t=midnight+8*H;
+ // The peak and low are both inside a falling hour. The next hour starts exactly on the boundary.
+ for(const [minutes,mm] of [[55,1760],[0,1800],[10,1890],[25,1710],[40,1770],
+  [60,1750],[75,1790],[90,1800],[105,1810],[115,1830],[120,1830]]){
+  river(t+minutes*M,mm);
+ }
+ for(const q of ['','stunden=72','tag=2026-12-20']){
+  const v=await view(q),table=hourTable(v),chart=historyGraphic(v);
+  for(const [slot,reading] of [['08:00–09:00','1,80 → 1,76 m'],['09:00–10:00','1,75 → 1,83 m'],['10:00–11:00','1,83 m *']]){
+   const row=table.split(slot)[1].split('</tr>')[0];
+   assert.ok(row.includes('<td>'+reading+'</td>'),row);
+   assert.ok(chart.split(slot)[1].includes('Pegel '+reading+'"'));
+  }
+  assert.doesNotMatch(table,/1,71–1,89|niedrigsten und höchsten/);
+  assert.match(dayArchive(v),/1,71–1,89 m/);
+ }
+});
+
+test('a running hour uses the latest observation so far, preserves gaps and ignores future values',async()=>{
+ const {river,view}=fixture();
+ river(now-25*M,1800);river(now,1760);river(now+M,1820);
+ const v=await view();
+ assert.match(hourTable(v),/1,80 → 1,76 m \*/);
+ assert.match(historyGraphic(v),/Pegel 1,80 → 1,76 m \*/);
+ assert.doesNotMatch(hourTable(v),/1,82 m/);
+ const points=[20,0,10].map(i=>({observed_at:midnight+i*M,level_mm:1800-i*2}));
+ const g=gaugeStats(points,midnight,midnight+H,now);
+ assert.deepEqual([g.first,g.last],[1800,1760]);
+});

@@ -21,7 +21,8 @@ export function localBounds(d){
 }
 
 export function gaugeStats(points,start,end,now){
- const series=points.filter(p=>p.observed_at>=start&&p.observed_at<end&&p.observed_at<=now&&finite(p.level_mm));
+ const series=points.filter(p=>p.observed_at>=start&&p.observed_at<end&&p.observed_at<=now&&finite(p.level_mm))
+  .sort((a,b)=>a.observed_at-b.observed_at);
  if(!series.length)return null;
  let top=series[0],low=top,gap=top.observed_at-start>900000;
  for(const [i,p] of series.entries()){
@@ -30,7 +31,7 @@ export function gaugeStats(points,start,end,now){
   if(p.level_mm<low.level_mm)low=p;
  }
  const last=series.at(-1);
- return {low:low.level_mm,high:top.level_mm,peakAt:top.observed_at,last:last.level_mm,
+ return {low:low.level_mm,high:top.level_mm,peakAt:top.observed_at,first:series[0].level_mm,last:last.level_mm,
   gap:gap||Math.min(now,end)-last.observed_at>900000,count:series.length};
 }
 
