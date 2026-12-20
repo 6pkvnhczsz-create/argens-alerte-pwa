@@ -185,7 +185,7 @@ test('hourly table opens directly in descending order, groups days and shares th
  assert.equal(old.slots.length,24);assert.equal(old.slots[0].t,midnight-DAY);
  const html=await (await analysisPage(db,now)).text();
  const nav=html.match(/<nav[^>]*>(.*?)<\/nav>/s)[1];
- assert.match(nav,/href="#stundenwerte">Stundenwerte/);assert.match(nav,/href="#regen-und-pegel">Auswertung/);
+ assert.match(nav,/href="#stundenwerte">Stundenwerte/);assert.doesNotMatch(nav,/regen-und-pegel|Auswertung/);
  assert.equal(html.match(/id="stundenwerte"/g).length,1);
 });
 
@@ -265,14 +265,14 @@ test('hourly readings round each endpoint before subtraction while retaining the
  }
 });
 
-test('all four analysis shortcuts point to distinct sections, including without measurements',async()=>{
+test('three analysis shortcuts, with the river response inside the graph and a single hourly table',async()=>{
  const {db,rain,river}=fixture();
  const check=html=>{
   const nav=html.match(/<nav[^>]*>(.*?)<\/nav>/s)[1];
   const targets=Array.from(nav.matchAll(/href="([^"]+)"/g),m=>m[1]);
-  assert.deepEqual(targets,['#stundenwerte','#regen-und-pegel','#verlauf','#archiv']);
+  assert.deepEqual(targets,['#stundenwerte','#verlauf','#archiv']);
   const labels=Array.from(nav.matchAll(/>([^<]+)<\/a>/g),m=>m[1]);
-  assert.deepEqual(labels,['Stundenwerte','Auswertung','Grafik','Tagesarchiv']);
+  assert.deepEqual(labels,['Stundenwerte','Grafik','Tagesarchiv']);
   const hrefs=Array.from(html.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g),m=>m[1]);
   for(const [i,hash] of targets.entries()){
    assert.equal(html.split('id="'+hash.slice(1)+'"').length,2);
@@ -286,8 +286,14 @@ test('all four analysis shortcuts point to distinct sections, including without 
   assert.equal(links.length,new Set(links).size);
   assert.doesNotMatch(html,/Zur Grafik|Stundenwerte anzeigen|Tag wählen|>Regen und Pegel</);
   assert.match(html,/<section id="verlauf">[^]*?<h2>Grafik<\/h2>/);
-  const reaction=html.split('<section id="regen-und-pegel"')[1].split('</section>')[0];
-  assert.match(reaction,/<h2>Auswertung<\/h2>/);
+  const chart=html.split('<section id="verlauf">')[1].split('</section>')[0];
+  const reaction=chart.split('<div id="regen-und-pegel"')[1];
+  assert.ok(reaction,'Keep existing bookmarks pointing at the response below the chart');
+  assert.match(reaction,/<h3>Wie reagierte der Pegel\?<\/h3>/);
+  assert.equal(html.split('id="regen-und-pegel"').length,2);
+  assert.equal(html.split('class="hourlist"').length,2);
+  assert.ok(!hrefs.includes('#regen-und-pegel'));
+  assert.doesNotMatch(chart,/class="hourlist"/);
   assert.match(reaction,/href="\/rain-events">Alle Regenereignisse/);
   assert.doesNotMatch(reaction,/class="hourlist"|<table/);
  };

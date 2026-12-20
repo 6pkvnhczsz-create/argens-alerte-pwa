@@ -118,7 +118,8 @@ test('old rain bookmarks and Analyse render one dashboard with totals, hourly ch
    assert.match(html,/<h1>Analyse!<\/h1>/);
    // A sticky nav inside the short title header would scroll away with the title.
    const nav=html.match(/<\/header>\s*<nav aria-label="Analyse">(.*?)<\/nav>\s*<main>/s)[1];
-   for(const link of ['#stundenwerte','#regen-und-pegel','#verlauf','#archiv'])assert.ok(nav.includes('href="'+link+'"'));
+   for(const link of ['#stundenwerte','#verlauf','#archiv'])assert.ok(nav.includes('href="'+link+'"'));
+   assert.doesNotMatch(nav,/regen-und-pegel|Auswertung/);
    for(const link of ['/forecast-models','/rain-events#boden'])assert.ok(html.includes('href="'+link+'"'));
    for(const id of ['regen','jetzt','verlauf','stundenwerte','archiv','prognosen']){
     assert.equal(html.split('id="'+id+'"').length,2);

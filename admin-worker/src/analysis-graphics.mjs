@@ -190,30 +190,27 @@ function reaction(v){
 
 export function reactionSection(v,fallback){
  const earlier=(v?.fixed??[]).filter(e=>!v.event?.ref||e.number!==v.event.number);
- return `<section id="regen-und-pegel" tabindex="-1">
-  <div class="spread"><h2>Auswertung</h2><a href="/rain-events">Alle Regenereignisse →</a></div>
+ return `<div id="regen-und-pegel" tabindex="-1">
+  <div class="spread"><h3>Wie reagierte der Pegel?</h3><a href="/rain-events">Alle Regenereignisse →</a></div>
   ${v?reaction(v):fallback||'<p class="quiet">Die Pegelreaktion ist gerade nicht verfügbar.</p>'}
   ${earlier.length?`<details><summary>Frühere Regenereignisse vergleichen</summary>
    <div class="links">${earlier.map(e=>`<a href="${eventLink(e)}">${longFmt.format(e.start)} · ${mm(e.original.rain)}</a>`).join('')}<a href="/rain-events#referenzen">Alle Vergleiche</a></div>
    <small>Die ersten beiden Aufzeichnungen enthalten Messlücken.</small></details>`:''}
- </section>`;
+ </div>`;
 }
 
 export function historyGraphic(v,outlook){
- if(!v)return '<section id="verlauf"><h2>Grafik</h2>Das Archiv konnte nicht geladen werden.</section>';
+ if(!v)return '<p>Das Archiv konnte nicht geladen werden.</p>';
  const {start,end,mode,event,picked}=v;
  const ref=mode==='event'&&event.ref;
  const label=mode==='day'?longFmt.format(start):mode==='event'?
   (ref?'Feste Referenz':'Regenphase'):v.hourly.length+' Stundenwerte';
  const until=Math.min(end,v.now,ref?Math.min(event.stop,event.original.asOf):Infinity);
  const subtitle=(mode==='day'?'':(mode==='event'?longFmt.format(start):day(start))+' ')+time(start)+' – '+point(until,start)+' Uhr';
- return `<section id="verlauf"><span id="grafik"></span>
- <h2>Grafik</h2>
- <div class="subline"><b>${label}</b><span>${subtitle}</span></div>
+ return `<div class="subline"><b>${label}</b><span>${subtitle}</span></div>
  ${picked?.peak?`<small>Stärkste vollständig erfasste Stunde · ${slotTitle(picked.peak.t)} Uhr · ${mm(picked.peak.mm)}</small>`:''}
  ${ref?'<small>Erste Aufzeichnung mit Lücken. '+(event.original.approx?'Pegel und Uhrzeiten sind Näherungswerte. ':'')+'Diese Werte fließen nicht in die Tagessummen ein.</small>':''}
- ${graph(v,outlook)}
- </section>`;
+ ${graph(v,outlook)}`;
 }
 
 export function dayArchive(v){
@@ -236,7 +233,7 @@ export function dayArchive(v){
   <div class="spread"><h2>Tagesarchiv</h2><form action="/analyse#verlauf" method="get">
    <input type="date" name="tag" aria-label="Archivdatum" min="${v.first}" max="${v.today}" required value="${v.selected??v.last}"><button type="submit">Anzeigen</button>
   </form></div>
-  <small>Wähle einen Tag für Grafik, Auswertung und Stundenwerte.</small>
+  <small>Wähle einen Tag für Grafik und Stundenwerte.</small>
   <div class="dayrow titles"><span>Tag</span><span>Regen</span><span>Pegel min. / max.</span><span></span></div>
   ${rows}
   <div class="paging">${pages[0]}<b>${day(v.days.at(-1).start)} – ${longFmt.format(v.days[0].start)}</b>${pages[1]}</div>

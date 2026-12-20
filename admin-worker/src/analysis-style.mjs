@@ -1,8 +1,8 @@
 export const analysisStyle=`
 *{box-sizing:border-box}
 :root{--ink:#143349;--teal:#026860;--blue:#226ba8;--line:#d7e5ea;--soft:#516776;--pad:24px}
-/* Keep links and keyboard focus below the pinned shortcuts, including both rows on mobile. */
-html{--page:#f1f6f8;--nav-row:max(44px,3rem);--nav-gap:8px;scroll-padding-top:calc(var(--nav-row) + 2 * var(--nav-gap))}
+/* Keep links and keyboard focus below the pinned shortcuts. */
+html{--page:#f1f6f8;--nav-row:max(44px,3rem);--nav-gap:8px;--nav-height:calc(var(--nav-row) + 2 * var(--nav-gap));scroll-padding-top:var(--nav-height)}
 body{margin:auto;padding:20px;max-width:950px;color:var(--ink);background:var(--page);font:16px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
 a,summary{color:var(--teal);font-weight:650;text-underline-offset:3px}
 a:hover,summary:hover{text-decoration:underline}
@@ -13,12 +13,22 @@ p{margin-top:12px}small,footer{display:block;color:var(--soft);font-size:.86rem;
 header{margin-bottom:6px}header .spread:first-child{font-size:.9rem;margin-bottom:6px}header a,nav a,.switch a,.paging a{text-decoration:none}
 header small{margin:0}
 .switch{display:flex;align-items:center;gap:3px}
-nav{position:sticky;top:0;z-index:10;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--nav-gap);padding-block:var(--nav-gap);margin-bottom:6px;background:var(--page)}
+nav{position:sticky;top:0;z-index:10;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--nav-gap);padding-block:var(--nav-gap);margin-bottom:6px;background:var(--page)}
 nav a{display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.2;padding:1px 6px;border-radius:10px;background:white;border:1px solid #c9dde3;min-height:var(--nav-row);overflow-wrap:anywhere}
-body:has(#stundenwerte:target,#stunden:target) nav a[href="#stundenwerte"],
-body:has(#regen-und-pegel:target) nav a[href="#regen-und-pegel"],
-body:has(#verlauf:target,#grafik:target) nav a[href="#verlauf"],
-body:has(#archiv:target) nav a[href="#archiv"]{background:var(--teal);color:white;border-color:var(--teal)}
+/* The last clicked fragment stays in the URL while scrolling. Highlight the
+   section at the reading line just below the shortcuts instead. */
+@supports (timeline-scope: --hours) and (animation-timeline: --hours) and (view-timeline-inset: 1px) {
+ body{timeline-scope:--hours,--chart,--days;--reading-line:calc(var(--nav-height) + 2rem)}
+ #stundenwerte{view-timeline-name:--hours}
+ #verlauf{view-timeline-name:--chart}
+ #archiv{view-timeline-name:--days}
+ #stundenwerte,#verlauf,#archiv{view-timeline-inset:var(--reading-line) calc(100% - var(--reading-line) - 1px)}
+ @keyframes current-section{from,to{background:var(--teal);color:white;border-color:var(--teal)}}
+ nav a{animation:current-section auto linear}
+ nav a[href="#stundenwerte"]{animation-timeline:--hours}
+ nav a[href="#verlauf"]{animation-timeline:--chart}
+ nav a[href="#archiv"]{animation-timeline:--days}
+}
 nav a:hover,.today:hover{box-shadow:0 2px 6px #14385321}
 section{padding:var(--pad);border:1px solid var(--line);border-radius:17px;background:#fff;margin-bottom:15px;scroll-margin-top:10px}
 .lead{border-top:4px solid #087770}
@@ -89,7 +99,7 @@ button{color:white;background:var(--teal);border-color:var(--teal);font-weight:6
 .sources{grid-template-columns:repeat(2,minmax(0,1fr))}.sources b{font-size:1.1rem;margin-top:4px}
 .links{justify-content:flex-start;margin-top:12px}.line{flex-wrap:nowrap}.line strong{white-space:nowrap}
 .background p,.background details{font-size:.94rem}footer{margin:12px 0 22px}
-section:target{border-color:#86b6d5}
+#regen-und-pegel{border-top:1px solid var(--line);margin-top:20px;padding-top:18px;scroll-margin-top:10px}
 #stundenwerte:focus,#regen-und-pegel:focus{outline:2px solid #86b6d5;outline-offset:1px}
 .hoursnote{margin:12px 0 8px;color:var(--soft);font-size:.89rem}
 .hourlist{max-height:min(65vh,490px);overflow:auto;border-radius:10px;border:1px solid var(--line);background:white}
@@ -108,8 +118,8 @@ section:target{border-color:#86b6d5}
 .scores b{display:block;color:var(--teal);font-size:1.26rem;margin:3px 0}
 .scores small{margin:0}.accuracy details p{font-size:.95rem}
 @media(max-width:720px){
- html{--nav-row:max(44px,2.75rem);--nav-gap:6px;scroll-padding-top:calc(2 * var(--nav-row) + 3 * var(--nav-gap))}
- nav{grid-template-columns:repeat(2,minmax(0,1fr))}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+ html{--nav-row:max(44px,2.75rem);--nav-gap:6px}
+ .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
  .metrics>*{padding:10px 13px}.metrics b{font-size:1.42rem}.metrics small{font-size:.81rem}.metrics span{font-size:.87rem}
  .timeline{display:block}.timeline>div{display:grid;grid-template-columns:44% 56%;align-items:baseline;padding:7px 0 7px 16px;border-bottom:1px solid var(--line)}
  .timeline>div:before{top:14px}.timeline strong{text-align:right;font-size:.95rem}.timeline small{grid-column:span 2}
@@ -119,7 +129,8 @@ section:target{border-color:#86b6d5}
 @media(max-width:590px){
  body{padding:12px;font-size:15px;--pad:15px}header .spread:first-child{font-size:.84rem;margin-bottom:4px}header small{font-size:.78rem}
  header{margin-bottom:3px}h1{font-size:1.8rem}h2{font-size:1.16rem}.lead h2{flex:1;min-width:150px}.tag{padding:4px 8px;font-size:.75rem}
- nav a{font-size:.9rem;padding-inline:3px}
+ nav{grid-template-columns:1.25fr .78fr 1.15fr}
+ nav a{font-size:min(.9rem,4vw);padding-inline:3px}
  section{border-radius:13px;margin-bottom:11px}.spread{gap:9px}.switch{width:100%;justify-content:space-around}.switch a{padding:7px 6px;font-size:.82rem;flex:auto}
  .subline{font-size:.91rem}.subline span{font-size:.8rem}.figure{--side:35px;--rh:73px;--gh:108px;--gap:41px;margin-top:43px}
  .axis,.guide span{font-size:.73rem}.plotlabel{font-size:.84rem}.dayrow{gap:5px;padding:10px 4px;grid-template-columns:.75fr .99fr 1.4fr 10px;font-size:.89rem}
