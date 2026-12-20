@@ -83,7 +83,7 @@ function graph(v,outlook){
    <div class="rainplot"><strong class="plotlabel">Regen am Haus · mm pro Stunde</strong>${rainAxis}${bars}</div>
    <div class="riverplot"><strong class="plotlabel">Pegel · m${future?'<span class="legend">● Testprognose</span>':''}</strong>
     ${forecasts.map(p=>`<i class="estimate" style="left:${pct(x(p.at))};top:${pct(y(p.mm))}" title="+${p.h} Std. · ${time(p.at)} Uhr · ${level(p.mm)}"></i>`).join('')}
-    ${high?`${gaugeAxis}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Gemessener Pegel. Höchster Messwert ${level(maxLevel)} am ${day(high.observed_at)} um ${time(high.observed_at)}">
+    ${high?`${gaugeAxis}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Gemessener Pegel. Höchster Messwert ${level(high.level_mm)} am ${day(high.observed_at)} um ${time(high.observed_at)}">
     <path d="${line.join(' ')}" fill="none" stroke="#00736c" stroke-width="2.7" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>${dots.join('')}${marker(rise,'rise','Erstmals 5 cm höher')}${marker(peak??(exposure?.peak?null:high),'peak',peak?'Höchster Pegel der Regenphase':'Höchster Messwert')}`:'<span class="nodata">Keine Pegelmessung vorhanden</span>'}
    </div>
    ${isVisible?`<i class="burst" style="left:${pct(x(rainAt.end))}" title="Ende des stärksten Regens"></i>`:''}
@@ -93,16 +93,39 @@ function graph(v,outlook){
  ${hourly.some(h=>h.partial||!finite(h.mm)||h.gauge?.gap)?'<small class="quality">Schraffur oder * bedeutet unvollständig. Ein Strich steht für fehlende Werte.</small>':''}`;
 }
 
-function hourTable(v){
- const {hourly,overlaps}=v;
+export function hourTable(v){
+ if(!v)return '<section id="stundenwerte"><h2>Stundenwerte</h2><p>Die Messreihe ist gerade nicht verfügbar. <a href="/local-rain#stunden">Zum Regenprotokoll</a></p></section>';
+ const {slots,overlaps,mode}=v;
  const midnight=overlaps.filter(r=>r.midnight);
- const table=hourly.map(h=>`<tr><th scope="row">${v.mode==='day'?'':day(h.t)+' '}${slotTitle(h.t)}${h.running?' · läuft':''}</th>
-   <td>${mm(h.mm)}${h.partial?' *':''}</td><td>${pair(h.gauge)}${h.gauge?.gap?' *':''}</td></tr>`).join('');
- return `${midnight.length?`<p class="hint">${mm(midnight.reduce((sum,r)=>sum+r.mm,0))} über Mitternacht lassen sich keinem Tag eindeutig zuordnen. Diese Menge ist in beiden Tagessummen ausgenommen.</p>`:''}
- <details class="hourtable"><summary>Alle Stundenwerte${overlaps.length?' · offene Aufteilung':''}</summary>
- <small>Der Pegel zeigt den niedrigsten und höchsten Messwert der Stunde. Lücken über 15 Minuten unterbrechen die Kurve. Die Balken zeigen nur eindeutig zugeordneten Regen.</small>
- ${overlaps.length?`<p>Gemessen über Stundengrenzen</p><ul>${overlaps.map(o=>`<li>${day(o.a)} ${time(o.a)}–${point(o.b,o.a)} Uhr · ${mm(o.mm)}${o.midnight?' · Tagesanteile offen':' · im Tageswert enthalten'}</li>`).join('')}</ul>`:''}
- <div class="scroll"><table><thead><tr><th>Ortszeit</th><th>Regen</th><th>Pegel</th></tr></thead><tbody>${table}</tbody></table></div></details>`;
+ const range=mode==='day'?longFmt.format(v.start):mode==='event'?'Ausgewählte Regenphase':'Neueste Stunde zuerst';
+ const options=[24,48,72].map(n=>`<a href="/analyse?stunden=${n}#stundenwerte" ${mode==='recent'&&n===slots.length?'aria-current="page"':''}>${n} Std.</a>`).join('');
+ const rows=[];
+ let prior=null;
+ for(const h of slots.slice().reverse()){
+  const key=localKey(h.t);
+  if(key!==prior){
+   const sum=v.totals.get(key);
+   const name=key===v.today?'Heute':weekFmt.format(h.t);
+   const total=finite(sum?.mm)?(key===v.today?'Bisher ':'Tagessumme ')+mm(sum.mm)+(sum.partial?' *':''):'';
+   rows.push(`<tr class="hourday"><th colspan="3"><div><span>${name} · ${longFmt.format(h.t)}</span><span>${total}</span></div></th></tr>`);
+   prior=key;
+  }
+  const rain=finite(h.mm)?mm(h.mm)+(h.partial?' *':''):'–';
+  rows.push(`<tr${h.mm>0?' class="rainy"':''}>
+   <th scope="row">${slotTitle(h.t)}${h.running?'<small>läuft</small>':''}</th>
+   <td>${rain}</td><td>${pair(h.gauge)}${h.gauge?.gap?' *':''}</td></tr>`);
+ }
+ const gaps=slots.some(h=>h.partial||h.gauge?.gap||!h.gauge||!finite(h.mm)||v.totals.get(localKey(h.t))?.partial);
+ return `<section id="stundenwerte" class="hourtable" tabindex="-1">
+  <div class="spread"><h2>Stundenwerte</h2><div class="switch" aria-label="Zeitraum">${options}</div></div>
+  <div class="hoursnote"><span>${range}</span><a href="#verlauf">Zur Grafik ↑</a></div>
+  <div class="hourlist" tabindex="0" role="region" aria-label="Regen und Pegel je Stunde">
+   <table><thead><tr><th scope="col">Uhrzeit</th><th scope="col">Regen</th><th scope="col">Pegel</th></tr></thead><tbody>${rows.join('')}</tbody></table>
+  </div>
+  <small>Der Pegel zeigt den niedrigsten und höchsten Wert der Stunde.${gaps?' * bedeutet unvollständig. Ein Strich steht für fehlende Werte.':''}</small>
+  ${midnight.length?`<small>Regen über Mitternacht zählt in der Tagessumme zum neuen Tag.</small>`:''}
+  ${overlaps.length?`<details><summary>Warum weicht die Tagessumme ab?</summary><p>Bei diesen Messungen fiel Regen über eine Stundengrenze. Wir zählen ihn einmal zum Tag. Wie viel in welche Stunde fiel, bleibt offen.</p><ul>${overlaps.map(o=>`<li>${day(o.a)} ${time(o.a)}–${point(o.b,o.a)} Uhr · ${mm(o.mm)}${o.midnight?' · gezählt am '+day(o.b-1):''}</li>`).join('')}</ul></details>`:''}
+ </section>`;
 }
 
 function reaction(v){
@@ -169,7 +192,7 @@ export function historyGraphic(v,outlook){
  ${ref?'<small>* Erste Aufzeichnung mit Lücken. '+(event.original.approx?'Pegel und Uhrzeiten sind Näherungswerte. ':'')+'Diese Werte fließen nicht in die Tagessummen ein.</small>':mode==='event'&&event.rain?.partial?'<small>* Die Regenmenge ist unvollständig.</small>':''}
  ${graph(v,outlook)}
  ${reaction(v)}
- ${hourTable(v)}
+ <div class="plotlinks"><a href="#stundenwerte">Stundenwerte anzeigen ↓</a><a href="/rain-events">Regen und Pegel →</a></div>
  </section>`;
 }
 
@@ -192,7 +215,7 @@ export function dayArchive(v){
   <div class="spread"><h2>Tagesarchiv</h2><form action="/analyse#verlauf" method="get">
    <input type="date" name="tag" aria-label="Archivdatum" min="${v.first}" max="${v.today}" required value="${v.selected??v.last}"><button type="submit">Anzeigen</button>
   </form></div>
-  <small>Tippe auf einen Tag für den Verlauf und die Stundenwerte.</small>
+  <small>Wähle einen Tag für die Grafik und die Stundenwerte.</small>
   <div class="dayrow titles"><span>Tag</span><span>Regen</span><span>Pegel min. / max.</span><span></span></div>
   ${rows}
   <div class="paging">${pages[0]}<b>${day(v.days.at(-1).start)} – ${longFmt.format(v.days[0].start)}</b>${pages[1]}</div>

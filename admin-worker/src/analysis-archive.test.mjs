@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {localBounds,historyView,gaugeStats} from './analysis-history.mjs';
-import {dayArchive,historyGraphic} from './analysis-graphics.mjs';
+import {dayArchive,historyGraphic,hourTable} from './analysis-graphics.mjs';
 import {analysisPage} from './analysis.mjs';
 
 const H=3600000,M=60000,DAY=24*H;
@@ -70,14 +70,17 @@ test('one local total despite duplicate sources and a 07:00 reset, station-v2 an
  assert.equal(v.days[0].gauge.high,3100);
 });
 
-test('an unsplittable midnight increment is shown once and not credited to either day',async()=>{
+test('midnight increments count once on the new day without inventing hourly splits',async()=>{
  const {rain,view}=fixture();
  rain(midnight-H,0);rain(midnight-5*M,3);rain(midnight+5*M,9);rain(midnight+H,10);
  const v=await view('tag=2026-12-19');
- assert.deepEqual(v.days.map(d=>d.rain.mm),[1,3]);
+ assert.deepEqual(v.days.map(d=>d.rain.mm),[7,3]);
  assert.ok(v.days.every(d=>d.rain.timing||d.rain.partial));
  assert.equal(v.overlaps.length,1);assert.equal(v.overlaps[0].mm,6);
- assert.match(historyGraphic(v),/6 mm über Mitternacht/);
+ assert.match(hourTable(v),/6 mm · gezählt am 20.12./);
+ assert.match(hourTable(v),/zum neuen Tag/);
+ assert.equal(v.hourly.at(-1).mm,3);
+ assert.equal((await view('tag=2026-12-20')).hourly[0].mm,1);
 });
 
 test('weekly pagination and direct date lookup retain empty days and support histories older than 72 h',async()=>{
@@ -147,4 +150,31 @@ test('fixed examples stay out of daily records and all projected markers disappe
  assert.doesNotMatch(page,/class="estimate"|4,70 m/);
  assert.match(page,/name="tag"/);assert.match(page,/3 mm am Haus|3 mm \* am Haus/);
  assert.equal((await view('tag=2026-12-20')).picked.gauge.high,2040);
+});
+
+test('hourly table opens directly in descending order, groups days and retains independent 24/48/72 ranges',async()=>{
+ const {db,rain,river,view}=fixture();
+ for(let i=0;i<80;i++){
+  const t=now-i*H;
+  rain(t,0);river(t,1830-i);
+ }
+ for(const n of [24,48,72]){
+  const v=await view('stunden='+n);
+  assert.equal(v.hourly.length,24);
+  assert.equal(v.slots.length,n);
+  const table=hourTable(v);
+  assert.match(table,/id="stundenwerte"/);
+  assert.equal(table.match(/scope="row"/g).length,n);
+  assert.ok(table.indexOf('11:00–12:00')<table.indexOf('10:00–11:00'));
+  assert.ok(table.indexOf('Heute')<table.indexOf('19.12.2026'));
+  assert.match(table,/1,83 m/);assert.match(table,/0 mm/);
+  assert.ok(table.indexOf('<table>')<table.indexOf('<details>')||!table.includes('<details>'));
+ }
+ assert.equal((await view('stunden=99999')).slots.length,24);
+ const old=await view('tag=2026-12-19&stunden=72');
+ assert.equal(old.slots.length,24);assert.equal(old.slots[0].t,midnight-DAY);
+ const html=await (await analysisPage(db,now)).text();
+ const nav=html.match(/<nav[^>]*>(.*?)<\/nav>/s)[1];
+ assert.match(nav,/href="#stundenwerte">Stundenwerte/);assert.match(nav,/href="\/rain-events">Regen und Pegel/);
+ assert.equal(html.match(/id="stundenwerte"/g).length,1);
 });

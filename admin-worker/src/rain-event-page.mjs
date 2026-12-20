@@ -168,7 +168,7 @@ function detailsFor(e){
  const metrics=[
  ['Regen am Haus',rainLabel(e.rain)],
  ...(e.burst?[['Höchste Summe in bis zu 60 Minuten',num(e.burst.mm,' mm'),stamp(e.burst.start)+' bis '+clock(e.burst.end)+' Uhr']]:[]),
- ['Stärkste volle Stunde',num(e.maxHour,' mm'),windowLabel(e.hourAt)],
+ ['Stärkste vollständig erfasste Uhrstunde',num(e.maxHour,' mm'),windowLabel(e.hourAt)],
  ['Ausgangspegel',level(e.base),stamp(e.baseAt)],['Höchster erfasster Pegel',level(e.peak),stamp(e.peakAt)],
  ['Pegelanstieg',plus(e.delta)],['Maximaler Anstieg pro Stunde',num(e.speed,' cm/h')],
  ['Erster Messwert ab +'+criteria.rise+' cm',stamp(e.riseAt),finite(e.riseAt)?duration((e.riseAt-e.start)/H)+' ab Beginn der gesamten Regenphase':''],
@@ -228,7 +228,7 @@ function offset(ms){
  if(ms===0)return 'Zum Ende';
  return (Math.abs(ms)<60000?'&lt; 1 min':duration(Math.abs(ms)/H))+(ms<0?' vorher':'');
 }
-function referenceInsight(c){
+function referenceInsight(c,e){
  const comparable=c.fixed.filter(f=>finite(f.hourDifference));
  if(!c.fixed.length)return 'Für diesen Zeitpunkt gibt es noch keinen früheren festen Referenzfall.';
  if(!comparable.length)return 'Für den direkten Vergleich fehlt noch eine vollständig gemessene Regenstunde.';
@@ -236,7 +236,12 @@ function referenceInsight(c){
   const diff=r.hourDifference;
   return (diff?num(Math.abs(diff),' mm')+(diff>0?' mehr als':' weniger als'):'genauso viel wie')+' bei Referenz '+esc(r.number);
  });
- return 'In der stärksten vollen Stunde fielen '+num(c.current.hour,' mm')+'. Das ist '+parts.join(' und ')+'.';
+ const interval=finite(e.hourAt)?' ('+windowLabel(e.hourAt)+')':'';
+ const split=e.burst?.mm>c.current.hour?
+  'Die '+num(e.burst.mm,' mm')+' wurden von '+clock(e.burst.start)+' bis '+clock(e.burst.end)+' Uhr gemessen. '+
+  (Math.floor(e.burst.start/H)!==Math.floor((e.burst.end-1)/H)?'Dieser Zeitraum überschreitet eine Stundengrenze. ':'Für diese Uhrstunde fehlen vollständige Messwerte. '):
+  '';
+ return split+'Hier zählen nur vollständige Uhrstunden, zum Beispiel von 22 bis 23 Uhr. Der höchste Wert'+interval+' lag bei '+num(c.current.hour,' mm')+'. Das ist '+parts.join(' und ')+'.';
 }
 const stage=minutes=>minutes===60?'der ersten Stunde':'den ersten '+duration(minutes/60);
 function fixedTable(c){
@@ -248,7 +253,7 @@ function fixedTable(c){
  <div class="scroll"><table class="cases"><thead><tr><th>Wert</th><th>Hier</th>${c.fixed.map(r=>`<th><a href="#zeiten-${esc(r.number)}">Ref. ${esc(r.number)}</a><small>${r.number==='02'?'19./<wbr>20.12.':day.format(r.start).slice(0,6)}</small></th>`).join('')}</tr></thead><tbody>
  ${metric('Quelle',r=>r.source==='snapshot'?'Original':'Archiv')}
  ${metric('Regen gesamt',r=>num(r.mm,' mm'))}
- ${metric('Stärkste Stunde',r=>num(r.hour,' mm'))}
+ ${metric('Stärkste Uhrstunde',r=>num(r.hour,' mm'))}
  ${metric('Startpegel',r=>approx(r,level(r.base)))}
  ${metric('Anstieg',r=>approx(r,plus(r.delta)))}
  <tr class="group"><th colspan="${columns.length}">Ab Ende der stärksten Uhrstunde</th></tr>
@@ -361,15 +366,19 @@ function comparisonPanel(e,c,hero){
  const limited=c.fixed.filter(r=>r.partial).map(r=>esc(r.number));
  const qual=limited.length?(limited.length>1?'Beide Referenzen enthalten Messlücken.':'Referenz '+limited[0]+' enthält Messlücken.')+' Die Werte dienen zur Orientierung.':'';
  const overlap=c.overlaps.length?'Referenz '+c.overlaps.map(esc).join(' und ')+' überschneidet sich mit dieser Phase und bleibt außen vor.':'';
- const state=c.learned?'Für künftige Vergleiche gespeichert':e.stop<e.until?'Vorläufiger Vergleich':'Eingeschränkter Vergleich';
+ const state=c.learned?'Für künftige Vergleiche gespeichert':e.stop<e.until?'Der Pegel wird weiter beobachtet.':'Vergleich nur eingeschränkt möglich.';
+ const summary=c.best?similarInsight(c):!c.eligible?
+  'Es fehlen noch frühere Regenphasen mit durchgehenden Regen- und Pegelmessungen.':
+  c.minutes===null?'Für einen Vergleich über die gleiche Dauer fehlen Messwerte.':
+  'Bei keinem früheren Fall passten Regenmenge und Pegel zu Beginn gut genug zusammen.';
  return `<div class="past"${hero?' id="vergleich"':''}>
- <h3>Was war bei früherem Regen anders?</h3>
- <p>${c.best?similarInsight(c):referenceInsight(c)}</p>
+ <h3>Gab es schon ähnlichen Regen?</h3>
+ <p>${summary}</p>
  <small>${state}${c.best?' · '+(c.matched===1?'1 ähnlicher Fall':c.matched+' ähnliche Fälle'):''}</small>
  ${qual&&!c.best?'<small class="timing-note">'+qual+'</small>':''}
  ${regionalComparison(e,c)}
  <details><summary>Vergleich im Detail</summary>
- ${c.best&&c.fixed.length?'<p>'+referenceInsight(c)+'</p>':''}
+ ${c.fixed.length?'<p>'+referenceInsight(c,e)+'</p>':''}
  ${qual&&c.best?'<small class="timing-note">'+qual+'</small>':''}
  ${overlap?'<p>'+overlap+'</p>':''}
  ${fixedTable(c)}${archiveTable(e,c)}
@@ -380,14 +389,16 @@ function episode(e,comparison,now,offline,hero=false){
  const body=`${keyValues(e.rain.mm,e.delta,e.peak,e.peakAt)}
  <p class="story">${explanation(e)}</p>${timingPanel(e)}${quality(e)}${comparisonPanel(e,comparison,hero)}`;
  const detail=detailsFor(e);
+ const actions=comparison?`<div class="event-hours"><a href="/analyse?fall=${Number(e.start)}#stundenwerte">Stundenwerte dieser Regenphase</a><a href="/analyse?fall=${Number(e.start)}#verlauf">Grafik ansehen</a></div>`:'';
  if(hero)return `<section class="lead" id="aktuell">
  <div class="topline"><b>Letztes relevantes Ereignis</b><span>${badge}</span></div>
  <h2>${headline(e)}</h2><p class="range">${interval(e)}</p>
+ ${actions}
  ${body}<details><summary>Verlauf und Messwerte ansehen</summary>${detail}</details>
  </section>`;
  return `<details class="entry"><summary>${interval(e)}
  <small>${num(e.rain.mm,' mm')} · ${finite(e.delta)?'Pegel '+plus(e.delta):'Anstieg offen'} · ${badge}</small></summary>
- <div id="haus-${Number(e.start)}">${body}${detail}</div></details>`;
+ <div id="haus-${Number(e.start)}">${actions}${body}${detail}</div></details>`;
 }
 function reference(e){
  const s=e.original;
@@ -425,7 +436,7 @@ export async function rainTeaser(db,now){
   if(!latest)return '';
   const t=riverTiming(latest);
   const timing=t?`<p>Ab Ende des stärksten gemessenen Regens um ${clock(t.period.end)} Uhr<br>Erster Wert ab +${criteria.rise} cm · <b>${delayText(t,'rise')}</b><br>${t.pending?'Bisheriger Höchstwert':'Höchstwert'} · <b>${delayText(t,'peak')}</b></p>`:'';
-  return `<section style="background:#eff8f8"><strong>Letztes relevantes Regenereignis</strong><p>${interval(latest)}<br>${num(latest.rain.mm,' mm')} · ${finite(latest.delta)?'Pegel '+plus(latest.delta):'Anstieg offen'}</p>${timing}${quality(latest)}${latest.comparison?'<p>'+ (latest.comparison.best?similarInsight(latest.comparison):referenceInsight(latest.comparison))+'</p>':''}<a href="/rain-events">Auswertung öffnen →</a></section>`;
+  return `<section style="background:#eff8f8"><strong>Letztes relevantes Regenereignis</strong><p>${interval(latest)}<br>${num(latest.rain.mm,' mm')} · ${finite(latest.delta)?'Pegel '+plus(latest.delta):'Anstieg offen'}</p>${timing}${quality(latest)}${latest.comparison?.best?'<p>'+similarInsight(latest.comparison)+'</p>':''}<a href="/rain-events">Auswertung öffnen →</a></section>`;
  }catch{return '';}
 }
 export function renderEvents(events,offline,soil,now=Date.now(),archive={}){
@@ -439,6 +450,7 @@ export function renderEvents(events,offline,soil,now=Date.now(),archive={}){
  <div class="topline"><b>Letzter Referenzfall · ${title(last)}</b><span>Erste Aufzeichnung</span></div>
  ${keyValues(snapshot.rain,snapshot.delta,snapshot.peak*1000,snapshot.peakAt,snapshot.approx)}
  ${timingPanel(last,true)}<p class="caution">Die Regenmessung war lückenhaft.</p>
+ <div class="event-hours"><a href="/analyse?fall=${esc(last.number)}#stundenwerte">Stundenwerte dieser Regenphase</a><a href="/analyse?fall=${esc(last.number)}#verlauf">Grafik ansehen</a></div>
  <a href="#ref-${last.number}">Zur Referenz ${last.number}</a></section>`:'';
  const compareEvent=comparisonIndex(events);
  const comparison=e=>e.comparison??compareEvent(e);
@@ -504,8 +516,10 @@ export function renderEvents(events,offline,soil,now=Date.now(),archive={}){
  @media(max-width:620px){.historic-highs{grid-template-columns:1fr;gap:6px}.historic-highs a{display:grid;grid-template-columns:1fr 1fr;align-items:center;padding:8px 10px}
  .historic-highs strong{font-size:1.1rem;text-align:right}.historic-highs small{grid-column:span 2}
  .historical-row summary small{display:block;margin-left:18px}.historical details{padding:10px}.historical details details{margin-left:-5px;margin-right:-5px}nav{justify-content:flex-start;column-gap:13px}}
+ nav{align-items:center}nav .hours,.event-hours a{padding:9px 13px;border-radius:9px;text-decoration:none;background:#046962;color:white;font-weight:650}
+ .event-hours{margin:16px 0 0;display:flex;flex-wrap:wrap;gap:8px}.event-hours a+a{background:#e8f4f4;color:#056560}
  </style></head><body>
- <nav><a href="/analyse">Analyse!</a><a href="/local-rain">Lokaler Regen</a><a href="#historie">Historie</a><a href="#referenzen">Referenzen</a><a href="/rain-events">Aktualisieren</a></nav>
+ <nav><a href="/analyse">Analyse!</a><a class="hours" href="/analyse#stundenwerte">Stundenwerte</a><a href="/local-rain">Lokaler Regen</a><a href="#historie">Historie</a><a href="#referenzen">Referenzen</a><a href="/rain-events">Aktualisieren</a></nav>
  <main><header><h1>Regen und Pegel</h1>
  <p>Roquebrune · ${offline?'Archivansicht':'Abruf '+stamp(now)+' Uhr'}</p></header>
  ${offline?'<p class="note">Das Archiv konnte nicht aktualisiert werden. Gespeicherte Messwerte und ursprüngliche Referenzen bleiben sichtbar.</p>':''}

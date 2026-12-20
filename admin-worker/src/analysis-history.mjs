@@ -139,20 +139,26 @@ export async function historyView(db,now,params=new URLSearchParams()){
    end=start+48*H;
   }
  }
+ // The graph retains its own time window. The list can independently show
+ // the last 24, 48 or 72 clock-hour slots, or follow a selected day or storm.
+ const count=mode==='recent'&&['48','72'].includes(params.get('stunden'))?Number(params.get('stunden')):24;
+ const listStart=mode==='recent'?rollingEnd-count*H:start;
  const data=mode==='event'&&event.ref?snapshot(event):
-  start>=block.lo+H&&end<=block.hi+H?block:await readBlock(db,tables,start,end,now);
- const hourly=[];
- for(let t=start;t<end;t+=H){
+  listStart>=block.lo+H&&end<=block.hi+H?block:await readBlock(db,tables,listStart,end,now);
+ const slots=[];
+ for(let t=listStart;t<end;t+=H){
   const b=data.report.bins.get(t);
   const expected=Math.min(t+H,now)-t;
   const running=t<=now&&t+H>now;
   const partial=!!b&&(b.partial||b.uncertainMs>0||b.ms<expected-(running&&now-data.report.end<=900000?now-data.report.end:0));
-  hourly.push({t,mm:b?.ms?b.mm:null,partial:!!partial,running,gauge:gaugeStats(data.gauge,t,t+H,now)});
+  slots.push({t,mm:b?.ms?b.mm:null,partial:!!partial,running,gauge:gaugeStats(data.gauge,t,t+H,now)});
  }
  const points=data.gauge.filter(r=>r.observed_at>=start&&r.observed_at<end&&r.observed_at<=now&&finite(r.level_mm));
- const overlaps=data.report.unassigned.filter(p=>p.a<end&&p.b>start);
+ const hourly=slots.filter(h=>h.t>=start);
+ const overlaps=data.report.unassigned.filter(p=>p.a<end&&p.b>listStart);
+ const totals=mode==='event'&&event.ref?new Map():data.report.daily;
  return {mode,now,today,selected,last,first,days,picked,older:days.length&&days.at(-1).key>first?shift(last,-7):null,
   newer:last<today?(shift(last,7)>today?today:shift(last,7)):null,
-  start,end,hourly,points,overlaps,event,timing,latest:recent??fixed.at(-1),fixed,
+  start,end,hourly,slots,totals,points,overlaps,event,timing,latest:recent??fixed.at(-1),fixed,
   todayRain:days.find(d=>d.key===today)?.rain,report:newest>now?block.report:null};
 }

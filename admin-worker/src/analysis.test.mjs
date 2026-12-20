@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {analysisPage} from './analysis.mjs';
+import {analysisPage,forecastSummary} from './analysis.mjs';
 import {RAIN_STATIONS} from '../../rain-stations.mjs';
 import {profiles,outlookCheck} from '../../river-outlook-data.mjs';
 import {estimate,horizons,rateBounds} from '../../river-outlook-model.mjs';
@@ -157,4 +157,15 @@ test('the text and both displayed levels agree after independent centimetre roun
  assert.match(html,/2,09 m/);
  assert.match(html,/≈ 2,11 m/);
  assert.match(html,/Anstieg um etwa 2 cm/);
+});
+
+test('forecast accuracy distinguishes sample size, error and a pending horizon in everyday German',()=>{
+ const one={mae:1.24,n:7,persistence:5,rapid:0};
+ const html=forecastSummary({1:one,3:{n:0}}, {steps:[]});
+ const visible=html.split('<details>')[0];
+ assert.match(visible,/1 Stunde im Voraus/);
+ assert.match(visible,/1,2 cm daneben/);assert.match(visible,/7 geprüfte Prognosen/);
+ assert.match(visible,/3 Stunden im Voraus/);assert.match(visible,/Noch offen/);
+ assert.doesNotMatch(visible,/Mittlerer absoluter Fehler|30 Minuten|0 cm daneben|5 cm/);
+ assert.doesNotMatch(forecastSummary(null,{steps:[]}),/NaN|undefined|0 cm daneben/);
 });

@@ -2,7 +2,7 @@ import {collectOutlook,verifyOutlook} from '../../river-outlook.mjs';
 import {outlookCheck} from '../../river-outlook-data.mjs';
 import {horizons} from '../../river-outlook-model.mjs';
 import {historyView} from './analysis-history.mjs';
-import {historyGraphic,dayArchive} from './analysis-graphics.mjs';
+import {historyGraphic,dayArchive,hourTable} from './analysis-graphics.mjs';
 import {analysisStyle} from './analysis-style.mjs';
 import {regionalCases,regionalMatch} from '../../rain-regional-history.mjs';
 import {rainReport} from '../../rain-report.mjs';
@@ -35,7 +35,7 @@ async function homeReport(db,now){
  const [past,live,stream]=series.map(s=>s.value??[]);
  return rainReport(past,live,now,stream);
 }
-function outlook(o,now,report){
+function outlook(o,now,report,liveHours){
  const fresh=finite(o.at)&&now-o.at<=900000;
  const measured=`<div><span>${fresh?'Pegel jetzt':'Letzter Pegel'}</span><b>${level(o.mm)}</b><small>${fresh?time(o.at)+' Uhr':date(o.at)}</small></div>`;
  const forecasts=horizons.map(h=>{
@@ -53,16 +53,16 @@ function outlook(o,now,report){
  const uses=o.steps.filter(p=>p.wetDays);
  const mode=!first?'':uses.length?`Regionalregen berücksichtigt für ${uses.map(p=>'+'+p.h+' Std.').join(' und ')}`:
   o.rain?'Nur Pegeltrend · wenige ähnliche Regenverläufe':'Nur Pegeltrend · regionale Regenwerte unvollständig';
- const caution=o.rate>=50?`<p class="notice">Bei so schnellem Anstieg lag der Fehler im Rückblick im Mittel bei ${num(outlookCheck[1].rapid.mae,' cm')} nach einer und ${num(outlookCheck[3].rapid.mae,' cm')} nach drei Stunden. Einzelne Abweichungen waren deutlich größer.</p>`:'';
+ const caution=o.rate>=50?`<p class="notice">Bei so schnellem Anstieg lag die Schätzung im Schnitt ${num(outlookCheck[1].rapid.mae,' cm')} nach einer Stunde und ${num(outlookCheck[3].rapid.mae,' cm')} nach drei Stunden daneben. Einzelne Abweichungen waren deutlich größer.</p>`:'';
  const rain=report?.summary?.today;
  const rainLabel=report?.stale?'veraltet':rain?.timing?'Aufteilung offen':rain?.partial?'Lücken':report?.end?'bis '+time(report.end)+' Uhr':'';
  return `<section class="lead" id="jetzt">
   <div class="spread"><h2>${heading}</h2><span class="tag">Testprognose</span></div>
   <div class="metrics">${measured}${forecasts}
-  <div class="today"><span>Regen heute</span><b>${num(rain?.mm,' mm')}</b><small>${finite(rain?.mm)?rainLabel:'kein Messwert'}</small></div></div>
+  <a class="today" href="${liveHours}" aria-label="Regen heute · Stundenwerte öffnen"><span>Regen heute ↓</span><b>${num(rain?.mm,' mm')}</b><small>${finite(rain?.mm)?rainLabel:'kein Messwert'}</small></a></div>
   ${note?'<p>'+note+'</p>':''}
   ${o.reason?'<p class="notice">'+escape(o.reason)+'</p>':''}
-  ${first?`<small>${mode} · Stand ${time(o.issued)} Uhr</small>`:''}
+  ${first?`<small>${mode} · <a href="#prognosen">Wie genau ist das?</a></small>`:''}
   ${o.unsaved?'<p>Die Prognose konnte nicht für den späteren Vergleich gespeichert werden.</p>':''}
   ${caution}
   <small class="safety">Keine Entwarnung · amtliche Warnungen bei <a href="https://www.vigicrues.gouv.fr/" rel="noreferrer">Vigicrues</a></small>
@@ -101,35 +101,43 @@ function conditions(o,report,soil,now){
  </details>`;
 }
 
-function checks(live,o){
+export function forecastSummary(live,o){
+ const available=horizons.filter(h=>live?.[h]?.n>0&&finite(live[h].mae));
+ const mean=cm=>cm>0&&cm<0.05?'unter 0,1 cm':num(cm,' cm');
+ const horizon=h=>h===1?'1 Stunde':h+' Stunden';
+ const count=n=>num(n)+(n===1?' geprüfte Prognose':' geprüfte Prognosen');
  const rows=horizons.map(h=>{
   const r=live?.[h];
-  return `<div class="line"><span>+${h} Std. · ${r?.n?num(r.n)+' Vergleiche':'noch offen'}</span><strong>${r?.n?num(r.mae,' cm'):'–'}</strong></div>
-   ${r?.n?`<small>Bei unverändertem Pegel läge der Fehler bei ${num(r.persistence,' cm')}.${r.rapid?' Bei schnellem Anstieg lag der Modellfehler bei '+num(r.rapidMae,' cm')+' ('+num(r.rapid)+' Vergleiche).':''}</small>`:''}`;
+  return `<div><span>${horizon(h)} im Voraus</span>
+   ${available.includes(h)?`<b>${mean(r.mae)} daneben</b><small>${count(r.n)}</small>`:
+    '<b>Noch offen</b><small>Wir warten auf passende Messwerte.</small>'}</div>`;
  }).join('');
- const replay=horizons.map(h=>{
-  const r=outlookCheck[h];
-  return `<h3>Nach ${h} ${h===1?'Stunde':'Stunden'}</h3>
-  ${[['all','Alle Zeitpunkte'],['wet','Ab 5 mm regional in 24 Std.'],['rapid','Anstieg ab 5 cm pro Stunde']].map(([key,title])=>
-   `<div class="line"><span>${title}<small>${num(r[key].n)} Zeitpunkte an ${r[key].days} Tagen</small></span><strong>${num(r[key].mae,' cm')}</strong></div>`).join('')}
-   <p>Bei schnellem Anstieg lag jeder zehnte Fehler bei etwa ${num(r.rapid.p90,' cm')} oder darüber. Größte Abweichung in dieser Gruppe · ${num(r.rapid.worst,' cm')}.</p>`;
+ const compare=available.filter(h=>finite(live[h].persistence)).map(h=>{
+  const r=live[h];
+  return `<p>Für ${horizon(h)} im Voraus lag die App im Schnitt ${mean(r.mae)} daneben. Hätten wir einfach den letzten Pegel übernommen, wären es ${mean(r.persistence)} gewesen.</p>`;
  }).join('');
- return `<details><summary>Wie gut waren die Prognosen?</summary>
-  <p>Mittlerer absoluter Fehler der letzten 30 Tage. Kleinere Werte sind besser.</p>
-  ${live?rows:'<p>Noch keine Auswertung verfügbar.</p>'}<small>30 Minuten nach dem Zielzeitpunkt prüfen wir die erste Schätzung je Messzeitpunkt. Dafür zählt der nächstgelegene Pegelwert innerhalb von fünf Minuten davor oder danach.</small>
-  <details><summary>Rückblick von Januar 2025 bis Oktober 2026</summary>
-   <p>Für diesen Test haben wir vergangene Situationen mit den damaligen Messwerten nachgerechnet. Die Zeitfenster überschneiden sich. Viele Messungen stammen vom selben Ereignis.</p>
-   ${replay}
-   <p>Der Rückblick half bei der Auswahl der Zeiträume. Die tatsächlichen Meldeverzögerungen können abweichen. Die Werte oben aus dem laufenden Betrieb prüfen das Ergebnis unabhängig.</p>
+ const rapid=available.filter(h=>live[h].rapid>0&&finite(live[h].rapidMae)).map(h=>
+  `<p>Bei schnell steigendem Pegel lag die App für ${horizon(h)} im Voraus im Schnitt ${mean(live[h].rapidMae)} daneben (${count(live[h].rapid)}).</p>`).join('');
+ const fast=outlookCheck[1].rapid,late=outlookCheck[3].rapid;
+ return `<section class="accuracy" id="prognosen">
+  <h2>Wie gut waren die Prognosen?</h2>
+  ${available.length?`<p>So weit lagen die Vorhersagen in den letzten 30 Tagen im Schnitt vom gemessenen Pegel entfernt.</p>
+   <div class="scores">${rows}</div>
+   <small>${available.some(h=>live[h].n<10)?'Es gibt erst wenige Vergleiche. ':''}Einzelne Prognosen können deutlich stärker abweichen.</small>`:
+   '<p>Sobald wir eine Vorhersage mit dem später gemessenen Pegel vergleichen können, siehst du hier die Abweichung in Zentimetern.</p>'}
+  <details><summary>Was passiert bei schnellem Anstieg?</summary>
+   <p>Wir haben frühere Verläufe von Januar 2025 bis Oktober 2026 nachgerechnet. Stieg der Pegel bereits um mindestens 5 cm pro Stunde, lag die Schätzung nach einer Stunde im Schnitt <b>${mean(fast.mae)}</b> daneben, nach drei Stunden <b>${mean(late.mae)}</b>.</p>
+   <small>Die größte Abweichung nach drei Stunden betrug ${mean(late.worst)}. Mehrere Messungen können vom selben Hochwasser stammen.</small>
+   ${rapid}
   </details>
-  <details><summary>Wie entsteht die Schätzung?</summary>
-  <p>Ausgangspunkt ist die jüngste Pegelmessung von Hub’Eau in Roquebrune-sur-Argens. Die App sucht einen Messwert 50 bis 70 Minuten davor und rechnet die Änderung auf eine Stunde um.</p>
-  <p>Dann vergleicht sie die Geschwindigkeit mit Verläufen aus 2015 bis 2024. Bei einer Änderung bis 3 cm pro Stunde nutzt sie die mittlere Änderung (Median). Bei stärkerer Bewegung nutzt sie den Median des Verhältnisses von späterer Änderung zu bisheriger Geschwindigkeit.</p>
-  <p>Jede Gruppe braucht mindestens 20 Messzeitpunkte an fünf Tagen. Wenn genug vergleichbare Tage vorliegen, zählt die Gruppe mit ähnlichem Regionalregen zur Hälfte. Dafür nutzt die App 24-Stunden-Summen von Météo-France in drei Gruppen unter 5 mm, von 5 bis unter 30 mm und ab 30 mm. Der letzte Stundenwert liegt wegen des Abrufplans mindestens 91 Minuten vor der Pegelmessung.</p>
-  ${o.steps.map(p=>`<p>+${p.h} Std. · ${Number(p.days)} Vergleichstage nach Pegeltrend${p.wetDays?', davon '+Number(p.wetDays)+' mit ähnlichem Regen':''}.</p>`).join('')}
-  <p>Das Modell berücksichtigt keinen künftigen Regen. Außerhalb des geprüften Pegelbereichs von 0,85 bis 5,10 m oder bei mehr als 15 Minuten alten Daten pausiert die Schätzung. Die Zeitpunkte beziehen sich auf die Messung. Ein genauer Scheitelzeitpunkt lässt sich daraus nicht ableiten.</p>
-  <div class="links"><a href="/forecast-models">Modellvergleich</a><a href="/forecast-shadow">Prognose-Test</a></div></details>
- </details>`;
+  <details><summary>Wie wird das geprüft?</summary>
+   <p>Wir zählen Abweichungen nach oben und unten gleich. Wir speichern die erste Prognose zu jeder Messung. Eine halbe Stunde nach der vorhergesagten Uhrzeit vergleichen wir sie mit dem zeitlich nächsten Messwert. Liegt er mehr als fünf Minuten entfernt, lassen wir den Vergleich aus.</p>
+   ${compare}
+   <p>Für die Prognose vergleicht die App den aktuellen Pegelverlauf mit früheren Verläufen. Wenn genug vergleichbare Tage vorliegen, bezieht sie den bereits gemessenen Regen im Einzugsgebiet ein. Künftiger Regen bleibt offen.</p>
+   <small>Ist der Pegelwert älter als 15 Minuten oder liegt er außerhalb von 0,85 bis 5,10 m, pausiert die Schätzung.${o.steps.length?' Die Schätzung bezieht sich auf den Zeitpunkt der Pegelmessung.':''}</small>
+   <div class="links"><a href="/forecast-models">Modellvergleich</a><a href="/forecast-shadow">Prognose-Test</a></div>
+  </details>
+ </section>`;
 }
 
 export async function analysisPage(db,now=Date.now(),params=new URLSearchParams()){
@@ -148,16 +156,14 @@ export async function analysisPage(db,now=Date.now(),params=new URLSearchParams(
   <body><header>
    <div class="spread"><a class="back" href="/">‹ Admin</a><a href="/analyse">Aktualisieren ↻</a></div>
    <div class="spread"><h1>Analyse!</h1><small>Roquebrune · ${date(now)}</small></div>
-   <nav aria-label="Analyse"><a href="#jetzt">Ausblick</a><a href="#verlauf">Auswertung</a><a href="#archiv">Tagesarchiv</a></nav>
+   <nav aria-label="Analyse"><a href="#stundenwerte">Stundenwerte</a><a href="/rain-events">Regen und Pegel</a><a href="#verlauf">Grafik</a><a href="#archiv">Tagesarchiv</a></nav>
   </header>
-  <main>${outlook(o,now,local)}${historyGraphic(v,o)}${dayArchive(v)}
+  <main>${outlook(o,now,local,live?'#stundenwerte':'/analyse#stundenwerte')}${historyGraphic(v,o)}${hourTable(v)}${dayArchive(v)}${forecastSummary(stats,o)}
   <section class="background"><h2>Mehr zur Analyse</h2>
-   <p>Wir vergleichen den Pegeltrend und, soweit verfügbar, den Regen im Einzugsgebiet mit früheren Verläufen. Sobald neue Pegelwerte vorliegen, prüfen wir die Schätzungen.</p>
    ${conditions(o,local,soil.value,now)}
    <details><summary>Frühere Regenereignisse ansehen</summary>
    <div class="links">${(v?.fixed??[]).map(e=>`<a href="/analyse?fall=${e.number}#verlauf">${day(e.start)} · ${num(e.original.rain,' mm')}</a>`).join('')}<a href="/rain-events#referenzen">Alle Vergleiche</a></div>
    <small>Die ersten beiden Aufzeichnungen enthalten Messlücken.</small></details>
-   ${checks(stats,o)}
   </section></main>
   <footer>${live?'Aktualisierung alle fünf Minuten':'Archivansicht · <a href="/analyse">Zum aktuellen Stand</a>'} · Die Testprognose löst keine Warnungen aus.</footer></body></html>`;
  return new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store',

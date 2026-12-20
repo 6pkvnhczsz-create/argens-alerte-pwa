@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {analyse,comparisonIndex,refresh,refreshRecent} from '../../rain-event-analysis.mjs';
 import {rainReport} from '../../rain-report.mjs';
 import {eventPage} from './rain-events.mjs';
+import {rainTeaser} from './rain-event-page.mjs';
 
 const H=3600000,M=60000,D=24*H,A=Date.parse('2026-12-30T12:00:00+01:00');
 function event(days,extra={}){
@@ -127,4 +128,23 @@ test('a positive increment straddling a checkpoint is never split or guessed',()
  const levels=Array.from({length:13},(_,i)=>({observed_at:A+i*5*M,level_mm:1600+i*5}));
  const sample=analyse({spans,bins:new Map(),end:A+H},levels,[],[],A+H).find(e=>!e.ref);
  assert.equal(sample.steps[15],undefined);assert.equal(sample.steps[30].mm,8);
+});
+
+test('calendar-hour comparisons stay inside the details, distinct from a storm spanning the hour',async()=>{
+ const e=event(0,{hourAt:A,maxHour:2,burst:{mm:14.8,start:A+55*M,end:A+110*M}});
+ const html=await eventPage([e],false,null,A+15*H).text();
+ const visible=html.split('id="vergleich"')[1].split('<details>')[0];
+ assert.doesNotMatch(visible,/2 mm|volle Stunde/);
+ assert.match(html,/14,8 mm wurden von .* Stundengrenze/);
+ assert.match(html,/nur vollständige Uhrstunden/);
+ assert.match(html,/Stundenwerte dieser Regenphase/);
+});
+
+test('the local rain preview keeps the latest event when a clock-hour reference is available',async()=>{
+ const e=event(0);
+ e.comparison=comparisonIndex([e])(e);
+ const db={prepare:()=>({bind:()=>({all:async()=>({results:[{payload:JSON.stringify(e)}]})})})};
+ const preview=await rainTeaser(db,A+15*H);
+ assert.match(preview,/Letztes relevantes Regenereignis/);
+ assert.doesNotMatch(preview,/Uhrstunden|Stundengrenze/);
 });
