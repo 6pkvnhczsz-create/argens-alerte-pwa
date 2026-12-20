@@ -1,15 +1,10 @@
+import {RAIN_STATIONS} from '../../rain-stations.mjs';
 import {archivedRainRows} from './rain-archive-2026.js';
 import {computeShadowForecast} from './forecast-shadow-model.js';
 // Admin-only, fail-closed preparation for the 6-hour flood forecast shadow test.
 // This code does not send alerts, change thresholds, or expose predictions publicly.
 // Live precipitation is an observed Météo-France DPObs reading, NOT Open-Meteo model rain.
-export const RAIN_STATIONS = [
-  ['83004004','Les Arcs'],['83007004','Aups'],['83031001','Le Luc'],
-  ['83050007','Draguignan'],['83051001','Entrecasteaux'],
-  ['83075001','Les Mayons'],['83083001','Montfort-sur-Argens'],
-  ['83116022','Saint-Maximin-la-Sainte-Baume'],['83124002','Seillans'],
-  ['83145001','Varages'],['83148002','Vidauban']
-];
+export {RAIN_STATIONS} from '../../rain-stations.mjs';
 const STATION = 'Y531201001';
 const API = 'https://public-api.meteofrance.fr/public/DPObs/v2/station/horaire';
 const HOUR_MS = 3600000;

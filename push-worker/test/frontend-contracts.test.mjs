@@ -106,6 +106,8 @@ test('Cloudflare Access admin page is German and its embedded JavaScript parses'
 test('all named backend imports resolve to existing exported symbols', () => {
  const modules = [
   'rain-report.mjs',
+  'rain-event-analysis.mjs',
+  'rain-stations.mjs',
   'push-worker/src/local-rain.mjs',
   'push-worker/src/soil-archive.mjs',
   'push-worker/src/garden-bridge.mjs',

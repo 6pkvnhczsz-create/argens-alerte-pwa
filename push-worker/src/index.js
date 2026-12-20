@@ -1,3 +1,5 @@
+import {refreshRecent} from '../../rain-event-analysis.mjs';
+import {RAIN_STATIONS} from '../../rain-stations.mjs';
 import {archiveSoil} from "./soil-archive.mjs";
 import {archiveLocalRain} from "./local-rain.mjs";
 // Argens Alerte — independent Cloudflare Worker backend
@@ -1427,7 +1429,7 @@ export default {
   return json(request,{error:'Not found'},404);
  },
  async scheduled(event,env,ctx){
-  ctx.waitUntil(archiveRiverForecasts(env).catch(e=>console.error('River forecast archive failed',String(e))));
+  const riverArchive=archiveRiverForecasts(env).catch(e=>console.error('River forecast archive failed',String(e)));
   // Rivière Alerte's four independent safety checks are kept unchanged.
   ctx.waitUntil(scheduledCheck(env).catch(async e=>{console.error('Scheduled check failed',String(e));await recordMonitorStatus(env,false,e)}));
   ctx.waitUntil(checkRainForecast(env).catch(e=>console.error('Rain forecast check failed',String(e))));
@@ -1437,7 +1439,11 @@ export default {
   // Any garden failure is caught inside the bridge and cannot block flood checks.
   ctx.waitUntil(runGardenBridge(env));
   ctx.waitUntil(archiveSoil(env).catch(e=>console.error('Soil archive unavailable',e?.name)));
-  ctx.waitUntil(archiveLocalRain(env).catch(e=>console.error('Local rain archive failed',String(e))));
+  const rainArchive=archiveLocalRain(env).catch(e=>console.error('Local rain archive failed',String(e)));
+  // Only the retrospective analysis waits for the two archives.
+  ctx.waitUntil(Promise.all([rainArchive,riverArchive])
+   .then(([report])=>refreshRecent(env.DB,RAIN_STATIONS,report))
+   .catch(e=>console.error('Rain event update failed',String(e))));
 
 }
 };

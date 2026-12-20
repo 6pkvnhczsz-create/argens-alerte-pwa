@@ -108,8 +108,10 @@ export async function archiveLocalRain(env){
  const inputs=await Promise.allSettled(['local_rain_history','local_rain_archive','local_rain_stream'].map(read));
  if(inputs.every(x=>x.status==='rejected'))throw Error('No local rain sources available');
  const [past,live,stream]=inputs.map(x=>x.value||[]);
- const {summary}=rainReport(past,live,now,stream);
- try{await env.SMART_GARDEN_MONITOR.storeRainSummary(summary);}
+ const report=rainReport(past,live,now,stream);
+ try{await env.SMART_GARDEN_MONITOR.storeRainSummary(report.summary);}
  catch(e){console.error('Rain display sync failed',String(e))}
- await persistRainIntervals(db);
+ try{await persistRainIntervals(db);}
+ catch(e){console.error('Rain interval archive failed',String(e))}
+ return report;
 }
