@@ -163,9 +163,10 @@ function reaction(v){
  const when=r.peak?offset(r.peak.delayMs):'';
  const timespan=day(e.start)+' '+time(e.start)+' – '+point(e.ref?Math.min(e.stop,e.original.asOf):e.stop,e.start)+' Uhr';
  const rainSum=e.ref?e.original.rain:e.rain?.mm;
- const summary=other?`<a href="${eventLink(e)}">${e.ref?'Letzte feste Referenz':'Letzter Regen'} vom ${longFmt.format(e.start)} ansehen →</a>`:
-  `<h3>Wie reagierte der Pegel?</h3>`;
- if(other)return `<div class="other">${summary}${when?`<small>Höchster Pegel damals · ${level(peak)} · ${when} bezogen auf das Ende des stärksten Regens.${gap?' Die Daten sind lückenhaft.':''}</small>`:''}</div>`;
+ if(other){
+  const link=`<a href="${eventLink(e)}">${e.ref?'Letzte feste Referenz':'Letzter Regen'} vom ${longFmt.format(e.start)} ansehen →</a>`;
+  return `<div class="other">${link}${when?`<small>Höchster Pegel damals · ${level(peak)} · ${when} bezogen auf das Ende des stärksten Regens.${gap?' Die Daten sind lückenhaft.':''}</small>`:''}</div>`;
+ }
  const best=e.comparison?.best;
  const comparison=best?`<p>Am <a href="/analyse?tag=${localKey(best.start)}#verlauf">${longFmt.format(best.start)}</a> regnete es ähnlich. ${e.comparison.minutes?'Nach jeweils '+Number(e.comparison.minutes)+' Minuten':'Über die gesamte Phase'} betrug der größte gemessene Anstieg damals ${amounts.format(best.then.delta)} cm und diesmal ${amounts.format(best.now.delta)} cm.</p>`:'';
  const stats=e.comparison?.stats?.peak;
@@ -175,22 +176,30 @@ function reaction(v){
    'Für eine typische Verzögerung brauchen wir weitere vollständig gemessene Verläufe.';
  const rain=r.period;
  return `<div class="reaction">
-  <div class="spread">${summary}${mode!=='event'&&(clip||mode==='day')?`<a href="${eventLink(e)}">Regenphase ansehen →</a>`:''}</div>
-  ${mode!=='event'&&finite(rainSum)?`<p class="eventline"><b>${mm(rainSum)}${e.rain?.partial?' *':''} Regen</b>${finite(diff)&&diff>0?`<b>Pegel +${amounts.format(diff)} cm</b>`:''}<span>${day(e.start)} ${time(e.start)} – ${point(e.to,e.start)} Uhr</span></p>`:''}
+  <p class="eventline">${finite(rainSum)?`<b>${mm(rainSum)}${e.ref||e.rain?.partial?' *':''} Regen</b>`:''}${finite(diff)&&diff>0?`<b>Pegel +${amounts.format(diff)} cm</b>`:''}<span>${e.ref?'Referenz · ':''}${day(e.start)} ${time(e.start)} – ${point(e.ref?Math.min(e.to,source.asOf):e.to,e.start)} Uhr</span></p>
   ${clip?`<div class="rangehint">Gesamte Auswertung vom ${timespan}. Sie reicht über die Grafik hinaus.</div>`:''}
+  ${mode!=='event'&&(clip||mode==='day')?`<a href="${eventLink(e)}">Regenphase ansehen →</a>`:''}
   <div class="timeline">
    <div><span>Stärkster Regen</span><strong>${mm(rain.mm)}</strong><small>${day(rain.start)} ${time(rain.start)}–${point(rain.end,rain.start)} Uhr</small></div>
    <div><span>Erstmals +5 cm</span><strong>${r.rise?offset(r.rise.delayMs):'Nicht belegt'}</strong><small>${r.rise?at(r.rise.at):finite(base)?'Ausgangspegel '+level(base):'Startwert fehlt'}</small></div>
    <div><span>Höchster Pegel${ongoing?' bisher':''}</span><strong>${level(peak)}</strong><small>${r.peak?at(r.peak.at)+' · '+when:finite(peak)?'Zeitabstand offen':'Keine Messung'}</small></div>
   </div>
-  <small>Die Zeiten zählen ab Ende des stärksten Regens. ${mode==='event'&&finite(diff)&&diff>0?`Anstieg um ${amounts.format(diff)} cm ab ${level(base)}.`:finite(base)?'Ausgangspegel '+level(base)+'.':'Der Ausgangspegel ist unklar.'} ${gap?'Messlücken können die Zeitangaben verändern. ':''}${ongoing?'Beobachtung läuft.':''}</small>
+  <small>Die Zeiten zählen ab Ende des stärksten Regens. ${finite(base)?'Ausgangspegel '+level(base)+'.':'Der Ausgangspegel ist unklar.'} ${gap?'Messlücken können die Zeitangaben verändern. ':''}${ongoing?'Beobachtung läuft.':''}</small>
   <p class="takeaway">${learning}${stats?.n>=3?' Der nächste Verlauf kann abweichen.':''}</p>
   ${comparison}
  </div>`;
 }
 
-export function historyGraphic(v,outlook){
- if(!v)return '<section id="verlauf">Das Archiv konnte nicht geladen werden. <a href="/analyse">Erneut versuchen</a></section>';
+function reactionSection(v,fallback){
+ return `<section id="regen-und-pegel" tabindex="-1">
+  <div class="spread"><h2>Regen und Pegel</h2><a href="#verlauf">Zur Grafik ↑</a></div>
+  ${v?reaction(v):fallback||'<p class="quiet">Die Pegelreaktion ist gerade nicht verfügbar.</p>'}
+  <div class="plotlinks"><a href="#stundenwerte">Stundenwerte anzeigen ↓</a><a href="/rain-events">Alle Regenereignisse →</a></div>
+ </section>`;
+}
+
+export function historyGraphic(v,outlook,fallback=''){
+ if(!v)return '<section id="verlauf"><h2>Grafik</h2>Das Archiv konnte nicht geladen werden. <a href="/analyse">Erneut versuchen</a></section>'+reactionSection(null,fallback);
  const {start,end,mode,latest,event,picked}=v;
  const ref=mode==='event'&&event.ref;
  const latestTarget=latest?eventLink(latest):null;
@@ -202,7 +211,7 @@ export function historyGraphic(v,outlook){
  const subtitle=mode==='day'?total+' · '+(picked.gauge?'Pegel min. / max. '+levelRange(picked.gauge)+(picked.gauge.gap?' *':''):'keine Pegelwerte'):
   (mode==='event'?longFmt.format(start):day(start))+' '+time(start)+' – '+point(until,start)+' Uhr';
  return `<section id="verlauf"><span id="grafik"></span>
- <div class="spread"><h2>Regen und Pegel</h2>
+ <div class="spread"><h2>Grafik</h2>
   <div class="switch"><a href="${mode==='recent'?'#regen':'/analyse#verlauf'}">${mode==='recent'?'Zeitraum ↑':'Aktuell'}</a>
   ${latestTarget?`<a href="${latestTarget}" ${mode==='event'&&event.start===latest.start?'aria-current="page"':''}>${latest.ref?'Referenz':'Letzter Regen'}</a>`:''}
   <a href="#archiv" ${mode==='day'?'aria-current="page"':''}>Tag wählen</a></div>
@@ -211,9 +220,8 @@ export function historyGraphic(v,outlook){
  ${picked?.peak?`<small>Stärkste vollständig erfasste Stunde · ${slotTitle(picked.peak.t)} Uhr · ${mm(picked.peak.mm)}</small>`:''}
  ${ref?'<small>* Erste Aufzeichnung mit Lücken. '+(event.original.approx?'Pegel und Uhrzeiten sind Näherungswerte. ':'')+'Diese Werte fließen nicht in die Tagessummen ein.</small>':mode==='event'&&event.rain?.partial?'<small>* Die Regenmenge ist unvollständig.</small>':''}
  ${graph(v,outlook)}
- ${reaction(v)}
- <div class="plotlinks"><a href="#stundenwerte">Stundenwerte anzeigen ↓</a><a href="/rain-events">Alle Regenereignisse →</a></div>
- </section>`;
+ </section>
+ ${reactionSection(v)}`;
 }
 
 export function dayArchive(v){

@@ -117,7 +117,7 @@ test('old rain bookmarks and Analyse render one dashboard with totals, hourly ch
    const html=await local(h,legacy);
    const header=html.split('<header>')[1].split('</header>')[0];
    assert.ok(header.includes('<h1>Analyse!</h1>'));
-   for(const link of ['#stundenwerte','/rain-events','#verlauf','#archiv'])assert.ok(header.includes('href="'+link+'"'));
+   for(const link of ['#stundenwerte','#regen-und-pegel','#verlauf','#archiv'])assert.ok(header.includes('href="'+link+'"'));
    for(const link of ['/forecast-models','/rain-events#boden'])assert.ok(html.includes('href="'+link+'"'));
    for(const id of ['regen','jetzt','verlauf','stundenwerte','archiv','prognosen']){
     assert.equal(html.split('id="'+id+'"').length,2);

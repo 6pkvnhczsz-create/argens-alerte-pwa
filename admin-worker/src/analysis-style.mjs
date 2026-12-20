@@ -62,7 +62,7 @@ section{padding:var(--pad);border:1px solid var(--line);border-radius:17px;backg
 .readout div{text-align:center}.readout div span{display:inline-block;margin-left:20px;color:var(--blue);font-weight:650}
 .readout div span+span{color:var(--teal)}.readout label{cursor:pointer;min-width:42px;padding:5px;text-align:center;font-size:1.45rem;color:var(--teal);font-weight:700}
 .readout .muted{opacity:.3;cursor:default}
-.quality{font-size:.8rem;margin:0}.reaction,.other{margin-top:17px}.reaction .spread a{font-size:.86rem}.rangehint{margin-top:7px;color:var(--soft);font-size:.86rem}
+.quality{font-size:.8rem;margin:0}.reaction,.other{margin-top:17px}#regen-und-pegel>.spread a,.reaction>a{font-size:.86rem}.reaction>a{display:inline-block;margin-top:8px}.rangehint{margin-top:7px;color:var(--soft);font-size:.86rem}
 .timeline{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0 9px}
 .timeline>div{position:relative;padding-left:16px}
 .timeline>div:before{content:"";width:9px;height:9px;border-radius:50%;position:absolute;top:6px;left:0;background:#438acd}
@@ -85,8 +85,8 @@ button{color:white;background:var(--teal);border-color:var(--teal);font-weight:6
 .sources{grid-template-columns:repeat(3,minmax(0,1fr))}.sources b{font-size:1.1rem;margin-top:4px}
 .links{justify-content:flex-start;margin-top:12px}.line{flex-wrap:nowrap}.line strong{white-space:nowrap}
 .background p,.background details{font-size:.94rem}footer{margin:12px 0 22px}
-#stundenwerte:target{border-color:#86b6d5}
-#stundenwerte:focus{outline:2px solid #86b6d5;outline-offset:1px}
+#stundenwerte:target,#regen-und-pegel:target{border-color:#86b6d5}
+#stundenwerte:focus,#regen-und-pegel:focus{outline:2px solid #86b6d5;outline-offset:1px}
 .hoursnote,.plotlinks,.hourday div{display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap}
 .hoursnote{margin:12px 0 8px;color:var(--soft);font-size:.89rem}
 .plotlinks{margin-top:16px}.plotlinks a{flex:auto;text-align:center;border-radius:9px;text-decoration:none;padding:11px 5px;background:#e8f6f4}

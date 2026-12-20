@@ -182,7 +182,7 @@ test('hourly table opens directly in descending order, groups days and shares th
  assert.equal(old.slots.length,24);assert.equal(old.slots[0].t,midnight-DAY);
  const html=await (await analysisPage(db,now)).text();
  const nav=html.match(/<nav[^>]*>(.*?)<\/nav>/s)[1];
- assert.match(nav,/href="#stundenwerte">Stundenwerte/);assert.match(nav,/href="\/rain-events">Regen und Pegel/);
+ assert.match(nav,/href="#stundenwerte">Stundenwerte/);assert.match(nav,/href="#regen-und-pegel">Regen und Pegel/);
  assert.equal(html.match(/id="stundenwerte"/g).length,1);
 });
 
@@ -260,4 +260,25 @@ test('hourly readings round each endpoint before subtraction while retaining the
   assert.match(html,/<b class="change down">−4 cm<\/b>/);
   assert.doesNotMatch(html,/1,749|1,805|1,771|−3,4 cm/);
  }
+});
+
+test('all four analysis shortcuts point to distinct sections, including without measurements',async()=>{
+ const {db,rain,river}=fixture();
+ const check=html=>{
+  const nav=html.match(/<nav[^>]*>(.*?)<\/nav>/s)[1];
+  const targets=Array.from(nav.matchAll(/href="([^"]+)"/g),m=>m[1]);
+  assert.deepEqual(targets,['#stundenwerte','#regen-und-pegel','#verlauf','#archiv']);
+  for(const hash of targets)assert.equal(html.split('id="'+hash.slice(1)+'"').length,2);
+  assert.match(html,/<section id="verlauf">[^]*?<h2>Grafik<\/h2>/);
+  const reaction=html.split('<section id="regen-und-pegel"')[1].split('</section>')[0];
+  assert.match(reaction,/<h2>Regen und Pegel<\/h2>/);
+  assert.match(reaction,/href="\/rain-events">Alle Regenereignisse/);
+  assert.match(reaction,/href="#verlauf">Zur Grafik/);
+ };
+ check(await (await analysisPage(db,now)).text());
+ rain(now-2*H,0);rain(now-H,12);river(now-H,1600);river(now,1750);
+ for(const q of ['stunden=72','tag=2026-12-20','fall=02']){
+  check(await (await analysisPage(db,now,params(q))).text());
+ }
+ assert.match(historyGraphic(null),/id="regen-und-pegel"/);
 });
