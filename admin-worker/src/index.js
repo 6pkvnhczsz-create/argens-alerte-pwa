@@ -1,10 +1,6 @@
 import {analysisPage} from './analysis.mjs';
-import {rainTeaser} from './rain-event-page.mjs';
-import {amount,hourValue} from "./rain-display.mjs";
-import {localRainPage} from './local-rain-page.mjs';
 import {analyse,refresh,eventPage,soilStatus} from './rain-events.mjs';
 import {RAIN_STATIONS} from './forecast-shadow.js';
-import {rainReport} from "../../rain-report.mjs";
 import {FORECAST_SHADOW_PAGE, getForecastShadowStatus, syncForecastRain, probeForecastRain, backfillForecastRain} from './forecast-shadow.js';
 import {FORECAST_SHADOW_I18N_SCRIPT} from './forecast-shadow-i18n.js';
 import {forecastCronPlan} from './forecast-shadow-schedule.js';
@@ -41,7 +37,10 @@ export default {
  if(!request.headers.get('Cf-Access-Jwt-Assertion'))return response({error:'Cloudflare Access authentication required'},403);
  if(!env.DB||!env.PUSH_SERVICE)return response({error:'Admin bindings not configured'},503);
  const url=new URL(request.url);
- if(request.method==='GET'&&url.pathname==='/analyse')return analysisPage(env.DB,Date.now(),url.searchParams);
+ // The old rain URL and its bookmarks now use exactly the same protected dashboard.
+ if(request.method==='GET'&&(url.pathname==='/analyse'||url.pathname==='/local-rain')){
+  return analysisPage(env.DB,Date.now(),url.searchParams);
+ }
  if(request.method==='GET'&&url.pathname==='/')return new Response(PAGE.replace('</nav>','<a href="/analyse">Analyse!</a><a href="/analyse#stundenwerte">Stundenwerte</a><a href="/rain-events">Regen und Pegel</a></nav>'),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",'X-Content-Type-Options':'nosniff'}});
  if(request.method==='GET'&&url.pathname==='/forecast-shadow')return new Response(FORECAST_SHADOW_PAGE.replace('</script>',FORECAST_SHADOW_I18N_SCRIPT+'\n</script>'),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"}});
  if(request.method==='POST'&&url.pathname==='/api/forecast-shadow/sync-now'){
@@ -79,61 +78,6 @@ export default {
    return eventPage(saved?.results?.length?saved.results.map(r=>JSON.parse(r.payload)):analyse({spans:[],bins:new Map()},[],[],[],Date.now()),true,sensor);
   }
  }
- if(request.method==='GET'&&url.pathname==='/local-rain'){
-  try{
-   const hours=[24,48,72].includes(Number(url.searchParams.get('hours')))?Number(url.searchParams.get('hours')):24;
-   const now=Date.now(),start=now-hours*3600000;
-   const exists=async name=>!!(await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").bind(name).first());
-   const rain=await exists('local_rain_archive')?(await env.DB.prepare('SELECT * FROM local_rain_archive ORDER BY slot').all()).results||[]:[];
-   const stream=await exists('local_rain_stream')?(await env.DB.prepare('SELECT seq,checked_at,today_mm,yesterday_mm FROM local_rain_stream WHERE today_mm IS NOT NULL ORDER BY checked_at,seq').all()).results||[]:[];
-   const sync=await exists('local_rain_sync')?await env.DB.prepare('SELECT * FROM local_rain_sync WHERE id=1').first():null;
-   const importStatus=await exists('local_rain_import_status')?await env.DB.prepare('SELECT * FROM local_rain_import_status WHERE id=1').first():null;
-   const historical=await exists('local_rain_history')?(await env.DB.prepare('SELECT * FROM local_rain_history ORDER BY checked_at').all()).results||[]:[];
-   const river=await exists('river_forecast_archive')?(await env.DB.prepare('SELECT observed_at,level_mm FROM river_forecast_archive WHERE station=? AND model_version=? AND observed_at>=? ORDER BY observed_at').bind('Y531201001','station-v1',start).all()).results||[]:[];
-   const dayFmt=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit'});
-   const day=t=>dayFmt.format(t);
-   const num=n=>Number.isFinite(n)?n.toLocaleString('de-DE',{maximumFractionDigits:2}):'–';
-   const {first,end,bins,daily,rolling:totals,summary,stale,unassigned}=rainReport(historical,rain,now,stream);
-   const dailyLabel=d=>amount(daily.get(d))+(d===day(now)?' (bis jetzt)':'');
-   const hourLabel=(t,b)=>hourValue(t,b,now,end,stale);
-
-   const visibleBins=[...bins.values()].filter(b=>b.t+3600000>start&&b.t<now&&b.ms);
-   const complete=visibleBins.filter(b=>b.n===12),peak=complete.slice().sort((a,b)=>b.mm-a.mm)[0];
-   const x=t=>50+Math.max(0,Math.min(1,(t-start)/(now-start)))*700;
-   const maxRain=Math.max(1,...visibleBins.map(p=>p.mm)),maxRiver=Math.max(1,...river.map(p=>p.level_mm/1000));
-   const bars=visibleBins.map(p=>'<rect x="'+x(p.t).toFixed(2)+'" y="'+(150-p.mm/maxRain*100).toFixed(2)+'" width="'+Math.max(1,x(p.t+3600000)-x(p.t)-1).toFixed(2)+'" height="'+Math.max(1,p.mm/maxRain*100).toFixed(2)+'" fill="'+(p.n===12?'#287fb9':'#a3c8df')+'"/>').join('')+[0,.5,1].map(v=>'<text class="scale" x="45" y="'+(153-v*100)+'" text-anchor="end" font-size="11">'+num(maxRain*v)+'</text>').join('');
-   const segments=[];let prev=null;for(const p of river){if(!Number.isFinite(p.level_mm))continue;const point=x(p.observed_at).toFixed(2)+','+(310-p.level_mm/1000/maxRiver*100).toFixed(2);if(!prev||p.observed_at-prev>900000)segments.push([point]);else segments.at(-1).push(point);prev=p.observed_at;}
-   const paths=segments.map(s=>'<polyline points="'+s.join(' ')+'" fill="none" stroke="#087f91" stroke-width="2"/>').join('');
-   const labels=[0,.25,.5,.75,1].map(v=>'<text class="tick'+(v===.25||v===.75?' minor':'')+'" x="'+(50+700*v)+'" y="345" text-anchor="'+(v===0?'start':v===1?'end':'middle')+'" font-size="12">'+new Date(start+(now-start)*v).toLocaleString('de-DE',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+'</text>').join('');
-   const clockFmt=new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit'});
-   const clock=t=>clockFmt.format(t);
-
-   const archiveDays=new Map();
-
-   if(Number.isFinite(first)){
-    const firstDay=day(first);
-    for(let t=Math.floor(now/3600000)*3600000;day(t)>=firstDay;t-=3600000){
-     const d=day(t),v=archiveDays.get(d)||{hours:[],mm:0,covered:0,expected:0,peak:null};
-     const bin=bins.get(t),expected=Math.max(0,Math.min(3600000,(stale?now:end)-t))/300000;
-     v.hours.push({t,bin});v.expected+=expected;
-     if(bin){v.mm+=bin.mm;v.covered+=bin.n;if(bin.n===12&&(!v.peak||bin.mm>v.peak.mm))v.peak=bin;}
-     archiveDays.set(d,v);
-    }
-   }
-   const archiveTable=[...archiveDays].map(([d,v])=>{
-    const coverage=v.expected?Math.min(100,Math.floor((daily.get(d)?.ms||0)/Math.round(v.expected*300000)*100)):0;
-    const label=new Date(v.hours[0].t).toLocaleDateString('de-DE',{timeZone:'Europe/Paris',weekday:'short',day:'2-digit',month:'2-digit',year:'numeric'});
-    const detail=v.hours.map(({t,bin})=>'<tr><td>'+clock(t)+' – '+clock(t+3600000)+'</td><td>'+ hourLabel(t,bin)+'</td></tr>').join('');
-    return '<tr><td><details><summary style="cursor:pointer">'+label+'</summary><table>'+detail+'</table></details></td><td>'+ amount(daily.get(d))+'</td><td>'+ (v.peak?num(v.peak.mm)+' mm · '+clock(v.peak.t):'–')+'</td><td>'+coverage+' %'+(d===day(now)?' · laufend':'')+'</td></tr>';
-   }).join('');
-   let lastDay='';
-   const table=Array.from({length:hours+1},(_,i)=>Math.floor(now/3600000)*3600000-i*3600000).filter(t=>t+3600000>start).map(t=>{const b=bins.get(t),date=day(t),head=date!==lastDay?'<tr class="date-line"><th>'+new Date(t).toLocaleDateString('de-DE',{timeZone:'Europe/Paris',weekday:'long',day:'2-digit',month:'2-digit'})+'</th><th>Gesamt · '+dailyLabel(date)+'</th></tr>':'';lastDay=date;return head+'<tr><td>'+clock(t)+' – '+clock(t+3600000)+'</td><td>'+hourLabel(t,b)+'</td></tr>';}).join('');
-   const teaser=await rainTeaser(env.DB,now);
-   const html=localRainPage({hours,now,start,end,stale,summary,totals,stream,sync,rain,importStatus,teaser,
-    peak,clock,maxRain,maxRiver,bars,paths,labels,binCount:visibleBins.length,riverCount:river.length,unassigned,table,archiveTable});
-   return new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"}});
-  }catch(e){console.error('Local rain dashboard failed',String(e));return new Response('Niederschlagsübersicht derzeit nicht verfügbar',{status:503});}
- }
  if(request.method==='GET'&&url.pathname==='/forecast-models'){
   try{
    const shadow=await getShadowComparisons(env);
@@ -153,7 +97,7 @@ export default {
    const chronological=rows.slice().reverse();
    const nearest=t=>{let lo=0,hi=chronological.length;while(lo<hi){const m=(lo+hi)>>1;if(chronological[m].observed_at<t)lo=m+1;else hi=m}const p=[chronological[lo-1],chronological[lo]].filter(Boolean).sort((a,b)=>Math.abs(a.observed_at-t)-Math.abs(b.observed_at-t))[0];return p&&Math.abs(p.observed_at-t)<=5*60000?p:null;};
    const stats=[.5,1,2,3,6].map(h=>{let n=0,l=0,d=0;for(const r of rows){const p=parse(r).find(x=>x.h===h),target=r.observed_at+h*3600000;if(!p||r.archived_at>r.observed_at+15*60000||target>Date.now()-30*60000)continue;const actual=nearest(target);if(!actual||actual.observed_at<=r.archived_at)continue;const v=actual.level_mm/1000;l+=Math.abs(p.linearM-v);d+=Math.abs(p.dynamicM-v);n++;}return '<tr><td>'+h+' h</td><td>'+n+'</td><td>'+fmt(n?l/n:NaN)+'</td><td>'+fmt(n?d/n:NaN)+'</td></tr>';}).join('');
-   const html='<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Modellvergleich</title><style>body{font:16px system-ui;color:#163447;max-width:800px;margin:auto;padding:20px}section{border:1px solid #dce9ed;border-radius:14px;padding:16px;margin:14px 0}strong{font-size:24px}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:8px;border-bottom:1px solid #dce9ed}a{color:#087f91}</style><a href="/analyse">Analyse!</a> · <a href="/forecast-shadow">Hochwasserprognose</a><h1>Modellvergleich · Roquebrune</h1><p><a href="/local-rain">Lokaler Niederschlag – Homematic IP</a></p><p>Nur intern. Keine Warnung oder Entwarnung.</p><section><h2>Lineares Modell</h2><strong>'+fmt(pred?.linearM)+'</strong><p>Bezugszeit: '+date(newest?.observed_at)+' · Ziel: '+date(newest?newest.observed_at+21600000:NaN)+'</p></section><section><h2>Dynamisch V1 · Altmodell</h2><p>Bekannter Rechenfehler bei abnehmendem Anstieg. Nur zur Fehleranalyse, nicht als aktuelle Prognose.</p><strong>'+fmt(pred?.dynamicM)+'</strong><p>Gleicher Bezugszeitpunkt und Zielzeitpunkt wie lineares Modell.</p></section><section><h2>Dynamisch V2 · Endpegel</h2><strong>'+(v2six?.scenarios?.length?fmt(Math.min(...v2six.scenarios))+' – '+fmt(Math.max(...v2six.scenarios)):'Noch keine Daten')+'</strong><p>Bezugszeit: '+date(v2?.observed_at)+' · Ziel: '+date(v2?v2.observed_at+21600000:NaN)+'</p><p>Ein-Stunden-Schätzung: '+fmt(v2one?.oneM)+'</p><p>Experimentelle Szenarien, keine Obergrenze.</p></section><section><h2>Hybrid V1 · Höchststand</h2><strong>'+fmt(hybrid?.forecast_peak_m)+'</strong><p>Ausgabe: '+date(Date.parse(hybrid?.issued_at_utc))+' · Fensterende: '+date(Date.parse(hybrid?.valid_until_utc))+'</p><p>Experimentell; nur mit Shadow-Tree bei gleichem Fenster vergleichbar.</p></section><section><h2>Shadow-Tree-Modell · Höchststand</h2><strong>'+fmt(lastShadow?.forecast_peak_m)+'</strong><p>Ausgabe: '+date(Date.parse(lastShadow?.issued_at_utc))+' · Fensterende: '+date(Date.parse(lastShadow?.valid_until_utc))+'</p><p>Höchststand im Fenster, nicht Endpegel. Kein direkter Vergleich mit den Endpegelmodellen.</p><p>Mittlerer Fehler bisher: '+fmt(shadow.summary?.mean_absolute_error_m)+' · '+Number(shadow.summary?.evaluated_windows||0)+' ausgewertete Fenster.</p></section><section><h2>Archiv und Fehlerauswertung</h2><p>'+rows.length+' archivierte Messwerte im geladenen Ausschnitt (max. 9000). Letzter Messwert: '+date(rows[0]?.observed_at)+'</p><p>Nur zeitnah archivierte Prognosen mit späteren Messwerten. Mittlerer absoluter Endpegelfehler.</p><table><thead><tr><th>Horizont</th><th>Anzahl</th><th>Linear</th><th>Dynamisch V1 (Alt)</th></tr></thead><tbody>'+stats+'</tbody></table><p>Überlappende Fenster sind keine unabhängigen Hochwasserereignisse.</p></section></html>';
+   const html='<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Modellvergleich</title><style>body{font:16px system-ui;color:#163447;max-width:800px;margin:auto;padding:20px}section{border:1px solid #dce9ed;border-radius:14px;padding:16px;margin:14px 0}strong{font-size:24px}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:8px;border-bottom:1px solid #dce9ed}a{color:#087f91}</style><a href="/analyse">Analyse!</a> · <a href="/forecast-shadow">Hochwasserprognose</a><h1>Modellvergleich · Roquebrune</h1><p><a href="/analyse#regen">Analyse! · Regen am Haus</a></p><p>Nur intern. Keine Warnung oder Entwarnung.</p><section><h2>Lineares Modell</h2><strong>'+fmt(pred?.linearM)+'</strong><p>Bezugszeit: '+date(newest?.observed_at)+' · Ziel: '+date(newest?newest.observed_at+21600000:NaN)+'</p></section><section><h2>Dynamisch V1 · Altmodell</h2><p>Bekannter Rechenfehler bei abnehmendem Anstieg. Nur zur Fehleranalyse, nicht als aktuelle Prognose.</p><strong>'+fmt(pred?.dynamicM)+'</strong><p>Gleicher Bezugszeitpunkt und Zielzeitpunkt wie lineares Modell.</p></section><section><h2>Dynamisch V2 · Endpegel</h2><strong>'+(v2six?.scenarios?.length?fmt(Math.min(...v2six.scenarios))+' – '+fmt(Math.max(...v2six.scenarios)):'Noch keine Daten')+'</strong><p>Bezugszeit: '+date(v2?.observed_at)+' · Ziel: '+date(v2?v2.observed_at+21600000:NaN)+'</p><p>Ein-Stunden-Schätzung: '+fmt(v2one?.oneM)+'</p><p>Experimentelle Szenarien, keine Obergrenze.</p></section><section><h2>Hybrid V1 · Höchststand</h2><strong>'+fmt(hybrid?.forecast_peak_m)+'</strong><p>Ausgabe: '+date(Date.parse(hybrid?.issued_at_utc))+' · Fensterende: '+date(Date.parse(hybrid?.valid_until_utc))+'</p><p>Experimentell; nur mit Shadow-Tree bei gleichem Fenster vergleichbar.</p></section><section><h2>Shadow-Tree-Modell · Höchststand</h2><strong>'+fmt(lastShadow?.forecast_peak_m)+'</strong><p>Ausgabe: '+date(Date.parse(lastShadow?.issued_at_utc))+' · Fensterende: '+date(Date.parse(lastShadow?.valid_until_utc))+'</p><p>Höchststand im Fenster, nicht Endpegel. Kein direkter Vergleich mit den Endpegelmodellen.</p><p>Mittlerer Fehler bisher: '+fmt(shadow.summary?.mean_absolute_error_m)+' · '+Number(shadow.summary?.evaluated_windows||0)+' ausgewertete Fenster.</p></section><section><h2>Archiv und Fehlerauswertung</h2><p>'+rows.length+' archivierte Messwerte im geladenen Ausschnitt (max. 9000). Letzter Messwert: '+date(rows[0]?.observed_at)+'</p><p>Nur zeitnah archivierte Prognosen mit späteren Messwerten. Mittlerer absoluter Endpegelfehler.</p><table><thead><tr><th>Horizont</th><th>Anzahl</th><th>Linear</th><th>Dynamisch V1 (Alt)</th></tr></thead><tbody>'+stats+'</tbody></table><p>Überlappende Fenster sind keine unabhängigen Hochwasserereignisse.</p></section></html>';
    return new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"}});
   }catch(error){console.error('Model comparison unavailable',String(error));return response({error:'Modellvergleich derzeit nicht verfügbar'},503)}
  }

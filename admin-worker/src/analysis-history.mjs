@@ -89,6 +89,11 @@ function snapshot(ref){
  return {gauge:points,report:{bins,unassigned:[],end:Math.min(ref.stop,s.asOf)}};
 }
 
+export function selectedHours(params){
+ const requested=params.get('stunden')??params.get('hours');
+ return requested==='48'||requested==='72'?Number(requested):24;
+}
+
 export async function historyView(db,now,params=new URLSearchParams()){
  const tables=new Set((await db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).results.map(r=>r.name));
  const today=localKey(now);
@@ -114,6 +119,14 @@ export async function historyView(db,now,params=new URLSearchParams()){
  for(const d of days){
   d.rain=block.report.daily.get(d.key);
   d.gauge=gaugeStats(block.gauge,d.start,d.end,now);
+  const stop=d.key===today?Math.min(now,block.report.stale?now:block.report.end):d.end;
+  const span=stop-d.start;
+  d.coverage=span>0&&d.rain?.ms?Math.min(100,Math.floor(d.rain.ms/span*100)):null;
+  d.peak=null;
+  for(let t=d.start;t+H<=stop;t+=H){
+   const b=block.report.bins.get(t);
+   if(b?.ms===H&&(!d.peak||b.mm>d.peak.mm))d.peak=b;
+  }
  }
  // Also handle the time between a sensor import and the event archive update.
  const computed=analyse(block.report,block.gauge,[],[],Math.min(now,block.hi)).filter(e=>
@@ -129,7 +142,7 @@ export async function historyView(db,now,params=new URLSearchParams()){
  const timing=event?riverTiming(event,!!event.ref):null;
  const rollingEnd=floor(now)+H;
  const mode=picked?'day':ref||exact||(requested==='letzter'&&event)?'event':'recent';
- let start=picked?.start??rollingEnd-DAY,end=Math.min(picked?.end??rollingEnd,rollingEnd);
+ let start=picked?.start??rollingEnd-selectedHours(params)*H,end=Math.min(picked?.end??rollingEnd,rollingEnd);
  if(mode==='event'){
   const stop=event.ref?Math.min(event.original.asOf,event.stop):event.stop;
   start=floor(event.start)-H;
@@ -140,14 +153,11 @@ export async function historyView(db,now,params=new URLSearchParams()){
    end=start+48*H;
   }
  }
- // The graph retains its own time window. The list can independently show
- // the last 24, 48 or 72 clock-hour slots, or follow a selected day or storm.
- const count=mode==='recent'&&['48','72'].includes(params.get('stunden'))?Number(params.get('stunden')):24;
- const listStart=mode==='recent'?rollingEnd-count*H:start;
+ // One window for the chart, hourly readings and any uncertain increments.
  const data=mode==='event'&&event.ref?snapshot(event):
-  listStart>=block.lo+H&&end<=block.hi+H?block:await readBlock(db,tables,listStart,end,now);
+  start>=block.lo+H&&end<=block.hi+H?block:await readBlock(db,tables,start,end,now);
  const slots=[];
- for(let t=listStart;t<end;t+=H){
+ for(let t=start;t<end;t+=H){
   const b=data.report.bins.get(t);
   const expected=Math.min(t+H,now)-t;
   const running=t<=now&&t+H>now;
@@ -155,8 +165,8 @@ export async function historyView(db,now,params=new URLSearchParams()){
   slots.push({t,mm:b?.ms?b.mm:null,partial:!!partial,running,gauge:gaugeStats(data.gauge,t,t+H,now)});
  }
  const points=data.gauge.filter(r=>r.observed_at>=start&&r.observed_at<end&&r.observed_at<=now&&finite(r.level_mm));
- const hourly=slots.filter(h=>h.t>=start);
- const overlaps=data.report.unassigned.filter(p=>p.a<end&&p.b>listStart);
+ const hourly=slots;
+ const overlaps=data.report.unassigned.filter(p=>p.a<end&&p.b>start);
  const totals=mode==='event'&&event.ref?new Map():data.report.daily;
  return {mode,now,today,selected,last,first,days,picked,older:days.length&&days.at(-1).key>first?shift(last,-7):null,
   newer:last<today?(shift(last,7)>today?today:shift(last,7)):null,

@@ -1,7 +1,9 @@
 import {collectOutlook,verifyOutlook} from '../../river-outlook.mjs';
 import {outlookCheck} from '../../river-outlook-data.mjs';
 import {horizons} from '../../river-outlook-model.mjs';
-import {historyView} from './analysis-history.mjs';
+import {historyView,selectedHours} from './analysis-history.mjs';
+import {rainPanel,rainDiagnostics,localRainStyle} from './local-rain-page.mjs';
+import {rainTeaser} from './rain-event-page.mjs';
 import {historyGraphic,dayArchive,hourTable} from './analysis-graphics.mjs';
 import {analysisStyle} from './analysis-style.mjs';
 import {regionalCases,regionalMatch} from '../../rain-regional-history.mjs';
@@ -31,11 +33,11 @@ function delay(ms){
 async function homeReport(db,now){
  const series=await Promise.allSettled(['local_rain_history','local_rain_archive','local_rain_stream'].map(async table=>
   (await db.prepare('SELECT * FROM '+table+' WHERE checked_at BETWEEN ? AND ? ORDER BY checked_at')
-   .bind(now-26*H,now).all()).results));
+   .bind(now-98*H,now).all()).results));
  const [past,live,stream]=series.map(s=>s.value??[]);
  return rainReport(past,live,now,stream);
 }
-function outlook(o,now,report,liveHours){
+function outlook(o,now){
  const fresh=finite(o.at)&&now-o.at<=900000;
  const measured=`<div><span>${fresh?'Pegel jetzt':'Letzter Pegel'}</span><b>${level(o.mm)}</b><small>${fresh?time(o.at)+' Uhr':date(o.at)}</small></div>`;
  const forecasts=horizons.map(h=>{
@@ -54,15 +56,12 @@ function outlook(o,now,report,liveHours){
  const mode=!first?'':uses.length?`Regionalregen berücksichtigt für ${uses.map(p=>'+'+p.h+' Std.').join(' und ')}`:
   o.rain?'Nur Pegeltrend · wenige ähnliche Regenverläufe':'Nur Pegeltrend · regionale Regenwerte unvollständig';
  const caution=o.rate>=50?`<p class="notice">Bei so schnellem Anstieg lag die Schätzung im Schnitt ${num(outlookCheck[1].rapid.mae,' cm')} nach einer Stunde und ${num(outlookCheck[3].rapid.mae,' cm')} nach drei Stunden daneben. Einzelne Abweichungen waren deutlich größer.</p>`:'';
- const rain=report?.summary?.today;
- const rainLabel=report?.stale?'veraltet':rain?.timing?'Aufteilung offen':rain?.partial?'Lücken':report?.end?'bis '+time(report.end)+' Uhr':'';
  return `<section class="lead" id="jetzt">
   <div class="spread"><h2>${heading}</h2><span class="tag">Testprognose</span></div>
-  <div class="metrics">${measured}${forecasts}
-  <a class="today" href="${liveHours}" aria-label="Regen heute · Stundenwerte öffnen"><span>Regen heute ↓</span><b>${num(rain?.mm,' mm')}</b><small>${finite(rain?.mm)?rainLabel:'kein Messwert'}</small></a></div>
+  <div class="metrics live">${measured}${forecasts}</div>
   ${note?'<p>'+note+'</p>':''}
   ${o.reason?'<p class="notice">'+escape(o.reason)+'</p>':''}
-  ${first?`<small>${mode} · <a href="#prognosen">Wie genau ist das?</a></small>`:''}
+  <small>${first?mode+' · ':''}<a href="#prognosen">Wie genau ist das?</a> · <a href="/forecast-models">Modellvergleich</a></small>
   ${o.unsaved?'<p>Die Prognose konnte nicht für den späteren Vergleich gespeichert werden.</p>':''}
   ${caution}
   <small class="safety">Keine Entwarnung · amtliche Warnungen bei <a href="https://www.vigicrues.gouv.fr/" rel="noreferrer">Vigicrues</a></small>
@@ -83,7 +82,7 @@ function conditions(o,report,soil,now){
  const observe=finite(o.rate)&&Math.abs(o.rate)<16&&((report&&!report.stale&&report.rolling[6]?.mm>=5)||day?.mm>=20);
  return `<details><summary>Regen, Bodenfeuchte und regionale Vergleiche</summary>
   <div class="sources">
-   <div><a href="/local-rain">Regen am Haus</a>
+   <div><a href="#regen">Regen am Haus</a>
     <b>${rainText(local)}</b><small>24 Std.${report?.end?' bis '+date(report.end):''}${report?.stale&&report.end?' · veraltet':''}</small>
     ${report?.end?`<small>Letzte 6 Std. · ${rainText(report.rolling[6])}</small>`:''}</div>
    <div><a href="/rain-events#historie">Einzugsgebiet</a>
@@ -97,7 +96,7 @@ function conditions(o,report,soil,now){
   ${past?`<p>Am <a href="/rain-events#region-${new Date(regional.end).toISOString().slice(0,10)}">${dateFmt.format(regional.end)}</a> regnete es regional ähnlich viel. Auf ${regional.count} gemeinsamen Stationen lag der Median damals bei ${num(regional.prior,' mm')}, jetzt bei ${num(regional.current,' mm')}.</p>
    <small>Damals lag der höchste Messwert bei ${level(past.peak)}. ${lag?'Er wurde im Vergleich zur stärksten regionalen Regenstunde '+lag+' erfasst. ':''}Dieser einzelne Vergleich erlaubt keine Aussage zum heutigen Höchststand.</small>`:''}
   <small>Regen und Bodenfeuchte am Haus helfen beim Vergleich der Ereignisse. Für eine eigene Pegelprognose daraus fehlen noch genügend gemeinsame Messreihen.</small>
- <div class="links"><a href="/rain-events#historie">${regionalCases.length} regionale Fälle</a><a href="/rain-events">Regenereignisse im Detail</a><a href="/local-rain">Sensorprotokoll</a></div>
+ <div class="links"><a href="/rain-events#historie">${regionalCases.length} regionale Fälle</a><a href="/rain-events">Regenereignisse im Detail</a></div>
  </details>`;
 }
 
@@ -135,14 +134,15 @@ export function forecastSummary(live,o){
    ${compare}
    <p>Für die Prognose vergleicht die App den aktuellen Pegelverlauf mit früheren Verläufen. Wenn genug vergleichbare Tage vorliegen, bezieht sie den bereits gemessenen Regen im Einzugsgebiet ein. Künftiger Regen bleibt offen.</p>
    <small>Ist der Pegelwert älter als 15 Minuten oder liegt er außerhalb von 0,85 bis 5,10 m, pausiert die Schätzung.${o.steps.length?' Die Schätzung bezieht sich auf den Zeitpunkt der Pegelmessung.':''}</small>
-   <div class="links"><a href="/forecast-models">Modellvergleich</a><a href="/forecast-shadow">Prognose-Test</a></div>
+   <div class="links"><a href="/forecast-shadow">Prognose-Test</a></div>
   </details>
  </section>`;
 }
 
 export async function analysisPage(db,now=Date.now(),params=new URLSearchParams()){
- const [projection,soil,archive]=await Promise.allSettled([
-  collectOutlook(db,now),soilStatus(db,now),historyView(db,now,params)
+ const hours=selectedHours(params);
+ const [projection,soil,archive,diagnostics]=await Promise.allSettled([
+  collectOutlook(db,now),soilStatus(db,now),historyView(db,now,params),rainDiagnostics(db,now,hours)
  ]);
  const o=projection.value??{series:[],steps:[],reason:'Pegelarchiv vorübergehend nicht erreichbar.'};
  const v=archive.value;
@@ -150,15 +150,18 @@ export async function analysisPage(db,now=Date.now(),params=new URLSearchParams(
  const local=v?.report??await homeReport(db,now);
  let stats=null;
  try{stats=await verifyOutlook(db,now);}catch{/* first run without an outlook archive */}
- const live=v?.mode==='recent'&&v.last===v.today;
+ const live=v?.mode==='recent';
+ const rain=rainPanel(local,diagnostics.value??{stream:[],rain:[]},now,hours,live);
+ const fallback=!v?await rainTeaser(db,now):'';
+ const refresh=live&&hours!==24?'/analyse?stunden='+hours:'/analyse';
  const html=`<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta http-equiv="refresh" content="300"><title>Analyse! · Argens</title><style>${analysisStyle}</style></head>
+  <meta http-equiv="refresh" content="300"><title>Analyse! · Argens</title><style>${analysisStyle}${localRainStyle}</style></head>
   <body><header>
-   <div class="spread"><a class="back" href="/">‹ Admin</a><a href="/analyse">Aktualisieren ↻</a></div>
+   <div class="spread"><a class="back" href="/">‹ Admin</a><a href="${refresh}">Aktualisieren ↻</a></div>
    <div class="spread"><h1>Analyse!</h1><small>Roquebrune · ${date(now)}</small></div>
    <nav aria-label="Analyse"><a href="#stundenwerte">Stundenwerte</a><a href="/rain-events">Regen und Pegel</a><a href="#verlauf">Grafik</a><a href="#archiv">Tagesarchiv</a></nav>
   </header>
-  <main>${outlook(o,now,local,live?'#stundenwerte':'/analyse#stundenwerte')}${historyGraphic(v,o)}${hourTable(v)}${dayArchive(v)}${forecastSummary(stats,o)}
+  <main>${outlook(o,now)}${rain}${fallback}${historyGraphic(v,o)}${hourTable(v)}${dayArchive(v)}${forecastSummary(stats,o)}
   <section class="background"><h2>Mehr zur Analyse</h2>
    ${conditions(o,local,soil.value,now)}
    <details><summary>Frühere Regenereignisse ansehen</summary>

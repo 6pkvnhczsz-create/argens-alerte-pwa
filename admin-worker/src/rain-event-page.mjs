@@ -428,7 +428,7 @@ function method(){
  <p>Ab ${matchLimits.minimum} passenden Messungen zeigt die App pro Messwert den Median und die Spanne. Die beiden ursprünglichen Aufzeichnungen zählen dabei nicht als zusätzliche Ereignisse.</p>
  <p>Die Kriterien dienen der Rückschau. Ein zeitlicher Zusammenhang ergibt weder eine sichere Ursache noch eine feste Vorwarnzeit.</p></details>`;
 }
-// Keep the local-rain view useful if the event archive has not yet been created.
+// Fallback when the combined history cannot be rendered.
 export async function rainTeaser(db,now){
  try{
   const result=await db.prepare("SELECT payload FROM garden_river_events WHERE start_ms>=? AND id NOT LIKE 'ref-%' ORDER BY start_ms DESC").bind(now-7*24*H).all();
@@ -528,7 +528,7 @@ export function renderEvents(events,offline,soil,now=Date.now(),archive={}){
  nav{align-items:center}nav .hours,.event-hours a{padding:9px 13px;border-radius:9px;text-decoration:none;background:#046962;color:white;font-weight:650}
  .event-hours{margin:16px 0 0;display:flex;flex-wrap:wrap;gap:8px}.event-hours a+a{background:#e8f4f4;color:#056560}
  </style></head><body>
- <nav><a href="/analyse">Analyse!</a><a class="hours" href="/analyse#stundenwerte">Stundenwerte</a><a href="/local-rain">Lokaler Regen</a><a href="#historie">Historie</a><a href="#referenzen">Referenzen</a><a href="/rain-events">Aktualisieren</a></nav>
+ <nav><a href="/analyse">Analyse!</a><a class="hours" href="/analyse#stundenwerte">Stundenwerte</a><a href="/analyse#regen">Regen am Haus</a><a href="#historie">Historie</a><a href="#referenzen">Referenzen</a><a href="/rain-events">Aktualisieren</a></nav>
  <main><header><h1>Regen und Pegel</h1>
  <p>Roquebrune · ${offline?'Archivansicht':'Abruf '+stamp(now)+' Uhr'}</p></header>
  ${offline?'<p class="note">Das Archiv konnte nicht aktualisiert werden. Gespeicherte Messwerte und ursprüngliche Referenzen bleiben sichtbar.</p>':''}

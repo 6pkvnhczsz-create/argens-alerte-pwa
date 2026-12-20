@@ -62,6 +62,9 @@ test('one local total despite duplicate sources and a 07:00 reset, station-v2 an
  const v=await view('tag=2026-12-19');
  assert.equal(v.picked.rain.mm,5);
  assert.equal(v.picked.rain.partial,false);
+ assert.equal(v.picked.coverage,100);
+ assert.ok(v.picked.peak&&v.picked.peak.ms===H);
+ assert.match(historyGraphic(v),/Stärkste vollständig erfasste Stunde/);
  assert.equal(v.picked.gauge.low,1700);assert.equal(v.picked.gauge.high,1723);
  assert.equal(v.picked.gauge.peakAt,midnight-H);
  assert.equal(v.picked.gauge.count,24);
@@ -152,7 +155,7 @@ test('fixed examples stay out of daily records and all projected markers disappe
  assert.equal((await view('tag=2026-12-20')).picked.gauge.high,2040);
 });
 
-test('hourly table opens directly in descending order, groups days and retains independent 24/48/72 ranges',async()=>{
+test('hourly table opens directly in descending order, groups days and shares the selected 24/48/72 range with the chart',async()=>{
  const {db,rain,river,view}=fixture();
  for(let i=0;i<80;i++){
   const t=now-i*H;
@@ -160,8 +163,12 @@ test('hourly table opens directly in descending order, groups days and retains i
  }
  for(const n of [24,48,72]){
   const v=await view('stunden='+n);
-  assert.equal(v.hourly.length,24);
+  assert.equal(v.hourly.length,n);
   assert.equal(v.slots.length,n);
+  const chart=historyGraphic(v);
+  assert.equal(chart.match(/class="hot"/g).length,n);
+  assert.equal(chart.match(/class="midnight"/g).length,n/24);
+  if(n>24)assert.match(chart,/class="guide g0"[^>]*><span>\d{2}\.\d{2}\.<br>/);
   const table=hourTable(v);
   assert.match(table,/id="stundenwerte"/);
   assert.equal(table.match(/scope="row"/g).length,n);
@@ -198,7 +205,7 @@ test('hourly table and chart follow the first and last readings while the day ke
    assert.ok(row.includes('<td>'+reading+'</td>'),row);
    const change=amount?`<b class="change ${direction}">${amount}</b>`:'–';
    assert.ok(row.includes('<td>'+change+'</td>'),row);
-   assert.ok(chart.split(slot)[1].includes('Pegel '+reading+(amount?' · Änderung '+amount:'')+'"'));
+   assert.ok(chart.split('20.12. '+slot)[1].includes('Pegel '+reading+(amount?' · Änderung '+amount:'')+'"'));
    if(amount)assert.ok(chart.includes('Pegel '+reading+' '+change));
   }
   assert.doesNotMatch(table,/1,71–1,89|niedrigsten und höchsten/);
