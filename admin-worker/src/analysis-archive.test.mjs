@@ -232,8 +232,10 @@ test('hourly changes use measured millimetres, show zero neutrally and leave mis
   river(t+minute*M,value);
  }
  const v=await view(),table=hourTable(v),chart=historyGraphic(v);
- assert.match(table,/1,802 → 1,804 m \*/);
  for(const html of [table,chart]){
+  assert.match(html,/1,80 → 1,80 m \*/);
+  assert.match(html,/1,80 → 1,76 m \*/);
+  assert.doesNotMatch(html,/\d,\d{3}(?: → | m\b)/);
   assert.match(html,/<b class="change up">\+0,2 cm<\/b>/);
   assert.match(html,/<b class="change flat">0 cm<\/b>/);
   assert.match(html,/<b class="change down">−4,3 cm<\/b>/);
@@ -241,4 +243,18 @@ test('hourly changes use measured millimetres, show zero neutrally and leave mis
   assert.doesNotMatch(html,/NaN|undefined/);
  }
  assert.match(table,/11:00–12:00.*?<td>–<\/td><td>–<\/td><\/tr>/s);
+});
+
+test('hourly readings round single values and both endpoints to two decimals only for display',async()=>{
+ const {river,view}=fixture();
+ river(midnight+9*H,1805);
+ river(midnight+9*H+55*M,1771);
+ river(now,1749);
+ const v=await view('tag=2026-12-20');
+ for(const html of [hourTable(v),historyGraphic(v)]){
+  assert.match(html,/1,81 → 1,77 m/);
+  assert.match(html,/1,75 m/);
+  assert.match(html,/−3,4 cm/);
+  assert.doesNotMatch(html,/1,749|1,805|1,771/);
+ }
 });
