@@ -1,3 +1,4 @@
+import {collectOutlook} from '../../river-outlook.mjs';
 import {refreshRecent} from '../../rain-event-analysis.mjs';
 import {RAIN_STATIONS} from '../../rain-stations.mjs';
 import {archiveSoil} from "./soil-archive.mjs";
@@ -1440,7 +1441,8 @@ export default {
   ctx.waitUntil(runGardenBridge(env));
   ctx.waitUntil(archiveSoil(env).catch(e=>console.error('Soil archive unavailable',e?.name)));
   const rainArchive=archiveLocalRain(env).catch(e=>console.error('Local rain archive failed',String(e)));
-  // Only the retrospective analysis waits for the two archives.
+  // Isolated from alerts, garden sync and event detection. No additional requests to the gauge.
+  ctx.waitUntil(riverArchive.then(()=>collectOutlook(env.DB)).catch(e=>console.error('Outlook unavailable',e?.name)));
   ctx.waitUntil(Promise.all([rainArchive,riverArchive])
    .then(([report])=>refreshRecent(env.DB,RAIN_STATIONS,report))
    .catch(e=>console.error('Rain event update failed',String(e))));

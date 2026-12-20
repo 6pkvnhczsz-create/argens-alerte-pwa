@@ -505,7 +505,7 @@ export function renderEvents(events,offline,soil,now=Date.now(),archive={}){
  .historic-highs strong{font-size:1.1rem;text-align:right}.historic-highs small{grid-column:span 2}
  .historical-row summary small{display:block;margin-left:18px}.historical details{padding:10px}.historical details details{margin-left:-5px;margin-right:-5px}nav{justify-content:flex-start;column-gap:13px}}
  </style></head><body>
- <nav><a href="/local-rain">← Lokaler Regen</a><a href="#historie">Historie</a><a href="#referenzen">Referenzen</a><a href="/rain-events">Aktualisieren</a></nav>
+ <nav><a href="/analyse">Analyse!</a><a href="/local-rain">Lokaler Regen</a><a href="#historie">Historie</a><a href="#referenzen">Referenzen</a><a href="/rain-events">Aktualisieren</a></nav>
  <main><header><h1>Regen und Pegel</h1>
  <p>Roquebrune · ${offline?'Archivansicht':'Abruf '+stamp(now)+' Uhr'}</p></header>
  ${offline?'<p class="note">Das Archiv konnte nicht aktualisiert werden. Gespeicherte Messwerte und ursprüngliche Referenzen bleiben sichtbar.</p>':''}

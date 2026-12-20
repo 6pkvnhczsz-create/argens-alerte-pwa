@@ -10,8 +10,8 @@ const code=html.slice(start,end);
 function harness(){
  const storage=new Map(),elements=new Map();
  const el=id=>{if(!elements.has(id))elements.set(id,{dataset:{},textContent:'',hidden:false,style:{}});return elements.get(id)};
- const ctx={localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)},Date,Number,JSON,Intl,
- document:{documentElement:{lang:'fr'},querySelector:el},level:el('#level'),status:el('#status'),trend:el('#trend'),
+ const ctx={setInterval:()=>0,localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)},Date,Number,JSON,Intl,
+ document:Object.assign(new EventTarget(),{documentElement:{lang:'fr'},querySelector:el}),level:el('#level'),status:el('#status'),trend:el('#trend'),
  mapText:(fr,en)=>fr,renderWaterFreshness:()=>{},console};
  vm.createContext(ctx);vm.runInContext(code,ctx);
  return {ctx,storage,el,save:(...a)=>vm.runInContext('saveLastRiverReading',ctx)(...a),show:c=>vm.runInContext('showLastRiverReading',ctx)(c)};
