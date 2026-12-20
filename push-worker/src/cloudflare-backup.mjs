@@ -8,10 +8,10 @@ const DAY=86400000;
 async function readStation(code,fetchImpl,clock){
  const response=await fetchImpl('https://www.vigicrues.gouv.fr/services/observations.json?CdStationHydro='+encodeURIComponent(code),{
   headers:{Accept:'application/json','User-Agent':'RiviereAlerteBackup/1.0 (+https://riviere-alerte.fr)'},
-  signal:AbortSignal.timeout(12000),cf:{cacheTtl:0},redirect:'error'
+  signal:AbortSignal.timeout(12000),cf:{cacheTtl:0},redirect:'manual'
  });
  if(!response.ok){
-  await response.body?.cancel();
+  if(response.body)await response.body.cancel().catch(()=>{});
   throw Error('http_'+response.status);
  }
  const payload=await response.json();
@@ -55,18 +55,20 @@ export async function refreshVigicruesBackups(db,scheduled,{fetchImpl=fetch,cloc
  const queue=codes.values(),results={stations:codes.size,stored:0,failed:0,ignored:0};
  async function poll(){
   for(const code of queue){
-   let result;
+   let result,phase='fetch';
    try{
     const payload=await readStation(code,fetchImpl,clock);
+    phase='store';
     const saved=await ingestSnapshot(db,payload,{now:clock(),runId:'cf:'+scheduled});
     result=saved.stored?'stored':'ignored';
     results[result]++;
    }catch(error){
     const reason=String(error?.message);
     result=/^(http_\d{3}|invalid_series|insufficient_data|stale)$/.test(reason)?reason:
-      error?.name==='TimeoutError'?'timeout':error?.name==='SyntaxError'?'invalid_json':'unavailable';
+      error?.name==='TimeoutError'?'timeout':error?.name==='SyntaxError'?'invalid_json':phase==='store'?'storage_error':
+      error?.name==='TypeError'?'request_error':'network_error';
     results.failed++;
-    console.warn('Vigicrues refresh failed',code,result);
+    console.warn('Vigicrues refresh failed',code,result,error?.name);
    }
    if(diagnostic)await logAttempt(db,code,scheduled,clock(),result).catch(()=>console.warn('Unable to record backup status'));
   }

@@ -17,7 +17,8 @@ function fixture(){
     async first(){return stmt.get(...params)},async run(){return {meta:stmt.run(...params)}}};
  }};
  const seen=[];
- const refresh=(at,override)=>refreshVigicruesBackups(db,at,{clock:()=>at,fetchImpl:async url=>{
+ const refresh=(at,override)=>refreshVigicruesBackups(db,at,{clock:()=>at,fetchImpl:async (url,options)=>{
+  assert.equal(options.redirect,'manual'); // Workers supports manual or follow.
   const parsed=new URL(url);
   assert.equal(parsed.origin,'https://www.vigicrues.gouv.fr');
   const code=parsed.searchParams.get('CdStationHydro');
@@ -54,6 +55,7 @@ test('two independent deliveries with unchanged observations, including upstream
 test('a failed source cannot advance receipt time, mask a stale backup or block the other stations',async()=>{
  const {db,refresh}=fixture();
  await refresh(now);
+ let time=now;
  for(const override of [
   ()=>new Response(null,{status:403}),()=>new Response('<html>Maintenance</html>'),
   s=>Response.json({Serie:{...s,CdStationHydro:extra}}),
@@ -62,10 +64,9 @@ test('a failed source cannot advance receipt time, mask a stale backup or block 
   s=>Response.json({Serie:{...s,ObssHydro:[s.ObssHydro[0],{DtObsHydro:now,ResObsHydro:null}]}}),
   s=>Response.json({Serie:{...s,ObssHydro:s.ObssHydro.map(p=>({...p,DtObsHydro:p.DtObsHydro-4*3600000}))}})
  ]){
-  assert.deepEqual(await refresh(now+5*minute,override),{stations:7,stored:6,failed:1,ignored:0});
+  time+=5*minute;
+  assert.deepEqual(await refresh(time,override),{stations:7,stored:6,failed:1,ignored:0});
   assert.equal(Date.parse((await backupDeliveryStatus(db,home,{now})).receivedAt),now);
-  // Keep the remaining stations eligible to accept the next delivery.
-  await db.prepare('DELETE FROM vigicrues_backup_snapshots WHERE station_code!=?').bind(home).run();
  }
  const late=now+80*minute;
  await refresh(late,()=>new Response(null,{status:403}));
