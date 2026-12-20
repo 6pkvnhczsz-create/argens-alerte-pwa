@@ -95,7 +95,11 @@ button{color:white;background:var(--teal);border-color:var(--teal);font-weight:6
 .hourlist thead th{position:sticky;top:0;background:#f0f5f8;color:#375669;font-size:.88rem}
 .hourlist tbody th{font-weight:500}.hourlist .hourday th{background:#e7f2f2;color:#095951;font-weight:700}
 .hourday div{font-size:.9rem}.hourlist small{margin-top:2px}.rainy td:nth-child(2){color:var(--blue);font-weight:750;background:#f3f8ff}
-.hourlist tbody td:last-child{color:#055f59;font-weight:600}.hourlist tr:last-child>*{border-bottom:0}
+.hourlist tbody td:nth-child(3){color:#055f59;font-weight:600}
+.hourlist tr>:nth-child(4){width:1%;color:var(--soft)}
+.change{color:var(--soft);white-space:nowrap;font-weight:750}.change.up{color:#bd242b}.change.down{color:#08723c}
+.readout .change{margin-left:5px}
+.hourlist tr:last-child>*{border-bottom:0}
 .scores{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
 .scores>div{background:#eff6f8;padding:14px;border-radius:11px}
 .scores b{display:block;color:var(--teal);font-size:1.26rem;margin:3px 0}
@@ -119,12 +123,21 @@ button{color:white;background:var(--teal);border-color:var(--teal);font-weight:6
  small{font-size:.83rem}th,td{font-size:.78rem}form{width:100%}form input{flex:1}.hourtable summary{font-size:.92rem}
 }
 @media(max-width:590px){
- .hourlist th,.hourlist td{padding:10px 6px;font-size:.85rem}.hourlist thead th,.hourday div{font-size:.82rem}
+ .hourlist th,.hourlist td{padding:10px 4px;font-size:.83rem}.hourlist thead th,.hourday div{font-size:.82rem}
  .plotlinks{font-size:.85rem;gap:6px}.scores{gap:7px}.scores>div{padding:11px 9px;font-size:.85rem}
  .scores b{font-size:1.01rem}.scores small{font-size:.79rem}
 }
+@media(max-width:440px){
+ .hourlist th,.hourlist td{white-space:normal}
+ .hourlist td:nth-child(3){text-wrap:balance}
+ .hourlist thead th{font-size:.77rem}
+}
+@media(max-width:389px){
+ .hourlist th,.hourlist td{font-size:.78rem;padding-inline:3px}.hourday div{font-size:.76rem}
+}
 @media(max-width:365px){
- .hourlist th,.hourlist td{font-size:.77rem;padding:10px 4px;white-space:normal}.hourday div{font-size:.76rem}
+ .hourlist th,.hourlist td{font-size:.77rem;padding-inline:2px;letter-spacing:-.02em}
+ .hourlist thead th{font-size:.74rem}
  .plotlinks a{flex-basis:100%}.scores{grid-template-columns:1fr}
 
  body{padding:7px;--pad:11px}header small{font-size:.72rem}.dayrow b{font-size:.8rem}.dayrow small{font-size:.7rem}.axis,.guide span{font-size:.68rem}

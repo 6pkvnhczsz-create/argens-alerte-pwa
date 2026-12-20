@@ -11,10 +11,19 @@ const time=t=>clock.format(t),day=t=>dayFmt.format(t);
 const mm=n=>finite(n)?amounts.format(n)+' mm':'–';
 const level=n=>finite(n)?heights.format(n/1000)+' m':'–';
 const levelRange=g=>!g?'–':g.low===g.high?level(g.high):heights.format(g.low/1000)+'–'+level(g.high);
+// The hourly endpoints and their difference share the same millimetre precision.
+const hourlyMetres=new Intl.NumberFormat('de-DE',{minimumFractionDigits:2,maximumFractionDigits:3});
 function hourlyLevel(g){
  if(!g)return '–';
- const value=g.count===1?level(g.first):heights.format(g.first/1000)+' → '+level(g.last);
+ const value=hourlyMetres.format(g.first/1000)+(g.count>1?' → '+hourlyMetres.format(g.last/1000):'')+' m';
  return value+(g.gap?' *':'');
+}
+function hourlyChange(g){
+ if(!g||g.count<2)return null;
+ const delta=g.last-g.first;
+ const direction=delta>0?'up':delta<0?'down':'flat';
+ const text=(delta>0?'+':delta<0?'−':'')+amounts.format(Math.abs(delta)/10)+' cm';
+ return {text,html:`<b class="change ${direction}">${text}</b>`};
 }
 const point=(t,origin)=>localKey(t)===localKey(origin)?time(t):day(t)+' '+time(t);
 const pct=n=>Number(n.toFixed(3))+'%';
@@ -72,11 +81,12 @@ function graph(v,outlook){
  const selected=hourly.findIndex(h=>h.t===(wet[0]?.t??hourly.filter(a=>a.gauge||finite(a.mm)).at(-1)?.t));
  const controls=hourly.map((h,i)=>{
   const stamp=day(h.t)+' '+slotTitle(h.t),r=mm(h.mm)+(h.partial?' *':''),g=hourlyLevel(h.gauge);
-  const label=stamp+' · Regen '+r+' · Pegel '+g;
+  const change=hourlyChange(h.gauge);
+  const label=stamp+' · Regen '+r+' · Pegel '+g+(change?' · Änderung '+change.text:'');
   return `<input class="pick" name="stunde" type="radio" id="h${i}" aria-label="${label}" ${selected===i?'checked':''}>
    <label class="hot" for="h${i}" title="${label}" style="left:${pct(x(h.t))};width:${pct(x(Math.min(h.t+H,future?v.now:end))-x(h.t))}"></label>
    <div class="readout"><label aria-hidden="true" ${i?'for="h'+(i-1)+'"':'class="muted"'}>‹</label>
-    <div><strong>${stamp} Uhr${h.running?' · läuft':''}</strong><span>Regen ${r}</span><span>Pegel ${g}</span></div>
+    <div><strong>${stamp} Uhr${h.running?' · läuft':''}</strong><span>Regen ${r}</span><span>Pegel ${g}${change?' '+change.html:''}</span></div>
     <label aria-hidden="true" ${i+1<hourly.length?'for="h'+(i+1)+'"':'class="muted"'}>›</label></div>`;
  }).join('');
  const rainAxis=`<span class="axis"><span>${maxRain}</span><span>0</span></span>`;
@@ -112,20 +122,20 @@ export function hourTable(v){
    const sum=v.totals.get(key);
    const name=key===v.today?'Heute':weekFmt.format(h.t);
    const total=finite(sum?.mm)?(key===v.today?'Bisher ':'Tagessumme ')+mm(sum.mm)+(sum.partial?' *':''):'';
-   rows.push(`<tr class="hourday"><th colspan="3"><div><span>${name} · ${longFmt.format(h.t)}</span><span>${total}</span></div></th></tr>`);
+   rows.push(`<tr class="hourday"><th colspan="4"><div><span>${name} · ${longFmt.format(h.t)}</span><span>${total}</span></div></th></tr>`);
    prior=key;
   }
   const rain=finite(h.mm)?mm(h.mm)+(h.partial?' *':''):'–';
   rows.push(`<tr${h.mm>0?' class="rainy"':''}>
    <th scope="row">${slotTitle(h.t)}${h.running?'<small>läuft</small>':''}</th>
-   <td>${rain}</td><td>${hourlyLevel(h.gauge)}</td></tr>`);
+   <td>${rain}</td><td>${hourlyLevel(h.gauge)}</td><td>${hourlyChange(h.gauge)?.html??'–'}</td></tr>`);
  }
  const gaps=slots.some(h=>h.partial||h.gauge?.gap||!h.gauge||!finite(h.mm)||v.totals.get(localKey(h.t))?.partial);
  return `<section id="stundenwerte" class="hourtable" tabindex="-1">
   <div class="spread"><h2>Stundenwerte</h2><div class="switch" aria-label="Zeitraum">${options}</div></div>
   <div class="hoursnote"><span>${range}</span><a href="#verlauf">Zur Grafik ↑</a></div>
   <div class="hourlist" tabindex="0" role="region" aria-label="Regen und Pegel je Stunde">
-   <table><thead><tr><th scope="col">Uhrzeit</th><th scope="col">Regen</th><th scope="col">Pegel</th></tr></thead><tbody>${rows.join('')}</tbody></table>
+   <table><thead><tr><th scope="col">Uhrzeit</th><th scope="col">Regen</th><th scope="col">Pegel</th><th scope="col">Änderung</th></tr></thead><tbody>${rows.join('')}</tbody></table>
   </div>
   <small>Der Pfeil verbindet den ersten und den letzten Pegelwert der Stunde.${gaps?' * bedeutet unvollständig. Ein Strich steht für fehlende Werte.':''}</small>
   ${midnight.length?`<small>Regen über Mitternacht zählt in der Tagessumme zum neuen Tag.</small>`:''}

@@ -189,10 +189,17 @@ test('hourly table and chart follow the first and last readings while the day ke
  }
  for(const q of ['','stunden=72','tag=2026-12-20']){
   const v=await view(q),table=hourTable(v),chart=historyGraphic(v);
-  for(const [slot,reading] of [['08:00–09:00','1,80 → 1,76 m'],['09:00–10:00','1,75 → 1,83 m'],['10:00–11:00','1,83 m *']]){
+  for(const [slot,reading,direction,amount] of [
+   ['08:00–09:00','1,80 → 1,76 m','down','−4 cm'],
+   ['09:00–10:00','1,75 → 1,83 m','up','+8 cm'],
+   ['10:00–11:00','1,83 m *',null,null]
+  ]){
    const row=table.split(slot)[1].split('</tr>')[0];
    assert.ok(row.includes('<td>'+reading+'</td>'),row);
-   assert.ok(chart.split(slot)[1].includes('Pegel '+reading+'"'));
+   const change=amount?`<b class="change ${direction}">${amount}</b>`:'–';
+   assert.ok(row.includes('<td>'+change+'</td>'),row);
+   assert.ok(chart.split(slot)[1].includes('Pegel '+reading+(amount?' · Änderung '+amount:'')+'"'));
+   if(amount)assert.ok(chart.includes('Pegel '+reading+' '+change));
   }
   assert.doesNotMatch(table,/1,71–1,89|niedrigsten und höchsten/);
   assert.match(dayArchive(v),/1,71–1,89 m/);
@@ -209,4 +216,22 @@ test('a running hour uses the latest observation so far, preserves gaps and igno
  const points=[20,0,10].map(i=>({observed_at:midnight+i*M,level_mm:1800-i*2}));
  const g=gaugeStats(points,midnight,midnight+H,now);
  assert.deepEqual([g.first,g.last],[1800,1760]);
+});
+
+test('hourly changes use measured millimetres, show zero neutrally and leave missing changes blank',async()=>{
+ const {river,view}=fixture();
+ const t=midnight+8*H;
+ for(const [minute,value] of [[0,1802],[55,1804],[60,1804],[115,1804],[120,1804],[175,1761]]){
+  river(t+minute*M,value);
+ }
+ const v=await view(),table=hourTable(v),chart=historyGraphic(v);
+ assert.match(table,/1,802 → 1,804 m \*/);
+ for(const html of [table,chart]){
+  assert.match(html,/<b class="change up">\+0,2 cm<\/b>/);
+  assert.match(html,/<b class="change flat">0 cm<\/b>/);
+  assert.match(html,/<b class="change down">−4,3 cm<\/b>/);
+  assert.equal(html.match(/class="change /g).length,3);
+  assert.doesNotMatch(html,/NaN|undefined/);
+ }
+ assert.match(table,/11:00–12:00.*?<td>–<\/td><td>–<\/td><\/tr>/s);
 });
