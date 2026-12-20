@@ -30,16 +30,18 @@ test('all packets in a five-minute slot survive and a second channel cannot doub
  assert.deepEqual(r.summary.today,{mm:1.2,partial:false});
  assert.equal(r.summary.stamp,base+5*minute);
 });
-test('a known midnight increment is shown once, with measured dates and no fabricated split',()=>{
+test('a known midnight increment is credited to the new day once while hourly timing remains uncertain',()=>{
  const readings=[row(-60,0),row(-1,16.5),row(1,16.8),row(59,18),row(61,18)];
  const r=rainReport([],[],base+61*minute,readings);
  assert.equal(r.unassigned.length,1);assert.equal(r.unassigned[0].mm,0.3);
- assert.equal(r.summary.today.timing,true);assert.equal(r.summary.today.mm,1.2);
+ assert.deepEqual(r.summary.today,{mm:1.5,partial:false});
+ assert.equal(r.summary.yesterday.mm,16.5);
  for(const t of [base-3600000,base]){
   assert.match(hourValue(t,r.bins.get(t),base+61*minute,r.end,false),/Aufteilung offen/);
  }
  assert.match(timingNote(r.unassigned,base-3600000),/0,3 mm/);
- assert.equal(amount(r.summary.today),'1,2 mm (Aufteilung offen)');
+ assert.equal(amount(r.summary.today),'1,5 mm');
+ assert.match(timingNote(r.unassigned,base-3600000),/späteren Tag zugeordnet/);
  const withMidnight=rainReport([],[],base+61*minute,[...readings,row(0,16.5)]);
  assert.deepEqual(withMidnight.summary.today,{mm:1.5,partial:false});
  assert.equal(withMidnight.unassigned.length,0);

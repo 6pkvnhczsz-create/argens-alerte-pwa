@@ -21,9 +21,9 @@ export function timingNote(unassigned,start){
  const pending=unassigned.filter(u=>u.b>start);
  if(!pending.length)return '';
  const rows=pending.slice().reverse().map(u=>'<li><strong>'+mm(u.mm)+'</strong> zwischen '+clock.format(u.a)+' und '+clock.format(u.b)+
-  (u.midnight?' · auf beide Tage nicht eindeutig aufteilbar':' · in der Tagessumme enthalten')+'</li>');
+  (u.midnight?' · bei der Tagessumme dem späteren Tag zugeordnet':' · in der Tagessumme enthalten')+'</li>');
  return '<details style="margin:12px 0"><summary style="cursor:pointer">Regen über Stundengrenzen · '+pending.length+
-  ' '+(pending.length===1?'Zeitraum':'Zeiträume')+'</summary><p>Diese Mengen sind gemessen. Die Tabelle zeigt je Stunde nur den eindeutig zugeordneten Anteil. Jede Summe, die den ganzen Zeitraum umfasst, zählt die Menge einmal.</p><ul>'+rows.join('')+'</ul></details>';
+  ' '+(pending.length===1?'Zeitraum':'Zeiträume')+'</summary><p>Diese Mengen sind gemessen. Die Tabelle zeigt je Stunde nur den eindeutig zugeordneten Anteil. Bei einem Tageswechsel zählt die gesamte unklar aufteilbare Menge zum späteren Kalendertag. Jede Summe, die den ganzen Zeitraum umfasst, zählt die Menge einmal.</p><ul>'+rows.join('')+'</ul></details>';
 }
 export function sources(stream,sync,rain,start,now){
  const readings=stream.filter(r=>r.today_mm!=null&&r.checked_at<=now);

@@ -54,7 +54,10 @@ export function rainReport(history,live,now,stream=[]){
    for(let t=a;t<b;t=hour(t)+H){
     const ms=Math.min(b,hour(t)+H)-t;
     credit(bins,hour(t),ms,mm?null:0);
-    if(!sameDay)credit(daily,day(t),ms,mm?null:0);
+    // Calendar-day fallback: credit the entire measured increment to the
+    // last day of the interval when the exact midnight split is unknown.
+    // Keep spans and hourly uncertainty unchanged for river-timing analysis.
+    if(!sameDay)credit(daily,day(t),ms,day(t)===day(b-1)&&Math.min(b,hour(t)+H)===b?mm:0);
    }
   }
   for(const w of windows)if(b>w.start){
