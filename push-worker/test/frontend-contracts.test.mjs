@@ -107,6 +107,7 @@ test('all named backend imports resolve to existing exported symbols', () => {
  const modules = [
   'rain-report.mjs',
   'rain-event-analysis.mjs',
+  'rain-event-comparison.mjs',
   'rain-stations.mjs',
   'push-worker/src/local-rain.mjs',
   'push-worker/src/soil-archive.mjs',

@@ -1,3 +1,4 @@
+import {compareRain} from './rain-event-comparison.mjs';
 import {rainReport} from './rain-report.mjs';
 
 const H=3600000, D=24*H, REF=Date.parse('2026-12-18T00:00:00+01:00');
@@ -121,6 +122,39 @@ function rainWindows(spans,now){
  return windows.map((w,i)=>({...w,stop:Math.min(w.to+criteria.followHours*H,windows[i+1]?.start??Infinity)}));
 }
 
+// Record a handful of comparable stages. Only use closed counter intervals
+// and actual gauge readings, never a split rain increment or an interpolated peak.
+function observedSteps(e,spans){
+ const steps={};
+ if(e.ref||!e.reasons.length||!finite(e.base)||e.uncertainTime)return steps;
+ const local=spans.filter(s=>s.b>e.start&&s.a<e.stop);
+ for(const minutes of [15,30,60,120,180,360,720,1440,2880]){
+  const cutoff=e.start+minutes*60000;
+  if(cutoff>e.stop)break;
+  const rain=amount(local,e.start,cutoff);
+  if(rain.partial||!(rain.mm>0))continue;
+  const burst=rainWindows(local,cutoff)[0]?.burst;
+  if(!burst)continue;
+  let previous=e.start,peak=e.base,n=0,broken=false;
+  for(const [t,h] of e.trace){
+   if(t>cutoff)break;
+   if(t-previous>900000){broken=true;break;}
+   previous=t;peak=Math.max(peak,h);n++;
+  }
+  if(!broken&&n>=2&&cutoff-previous<=900000)steps[minutes]={mm:rain.mm,burst:burst.mm,delta:round((peak-e.base)/10)};
+ }
+ return steps;
+}
+export function comparisonIndex(events){
+ const archive=distinctEpisodes(events);
+ const fixed=references.map(ref=>{
+  const saved=archive.find(e=>e.id===ref.id);
+  return {...saved,...ref};
+ });
+ const history=archive.filter(e=>!e.ref&&reasonsFor(e).length);
+ return e=>compareRain(e,history,fixed,riverTiming,criteria.followHours);
+}
+
 export function analyse(report,river,regional,stations,now,soil=[],recentOnly=false){
  const {spans,bins,end}=report;
  const byStation=new Map();
@@ -169,6 +203,7 @@ export function analyse(report,river,regional,stations,now,soil=[],recentOnly=fa
    delta:finite(base)&&data.length>1?round((top.level_mm-base)/10):null,speed,riseAt,
    mainEnd:main?main.t+H:null,lag:main?round((top.observed_at-main.t-H)/H):null};
   event.reasons=reasonsFor(event);
+  if(!event.ref&&event.reasons.length)event.steps=observedSteps(event,spans);
   return event;
  });
 }
@@ -205,7 +240,7 @@ export async function refresh(db,stations,now=Date.now(),recent=null){
  const soil=await rows('local_soil_readings','checked_at>=? ORDER BY checked_at,seq',since-H);
  const report=recent??rainReport(history,live,now,stream);
  const events=analyse(report,river,regional,stations,now,soil,!!recent);
- const writes=[];
+ const changed=new Set();
  for(const e of events){
   const before=byId.get(e.id);
   if(!recent&&e.start<since+7*D&&(!e.ref||before?.before))continue;
@@ -227,10 +262,26 @@ export async function refresh(db,stations,now=Date.now(),recent=null){
    for(const k of ['trace','gap','base','baseAt','peak','peakAt','delta','speed','riseAt','lag','mainEnd','peakLag'])e[k]=before[k]??null;
   }
   e.reasons=reasonsFor(e);
-  const json=JSON.stringify(e);
-  if(JSON.stringify(before)===json)continue;
-  writes.push(db.prepare('INSERT INTO garden_river_events VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET updated_ms=excluded.updated_ms,payload=excluded.payload WHERE excluded.updated_ms>=garden_river_events.updated_ms').bind(e.id,e.start,now,json));
+  changed.add(e.id);
   byId.set(e.id,e);
+ }
+ const needsComparison=e=>!e.ref&&reasonsFor(e).length;
+ // Older events are not part of the 80-hour poll. Bring back only summary
+ // data for the comparison, never the full minute-by-minute gauge curves.
+ const older=recent&&events.some(needsComparison)?
+  (await db.prepare("SELECT json_remove(payload,'$.trace','$.bars','$.region','$.comparison') AS payload FROM garden_river_events WHERE start_ms<?").bind(since).all()).results.map(r=>JSON.parse(r.payload)):[];
+ const compare=comparisonIndex([...older,...byId.values()]);
+ const saved=new Map(old.map(e=>[e.id,e]));
+ const writes=[];
+ for(const e of distinctEpisodes([...byId.values()])){
+  const update=changed.has(e.id);
+  if(!update&&(recent||!needsComparison(e)||e.comparison))continue;
+  // Also migrate archived episodes that predate automatic comparisons.
+  const next=needsComparison(e)?{...e,comparison:compare(e)}:e;
+  const json=JSON.stringify(next);
+  byId.set(e.id,next);
+  if(JSON.stringify(saved.get(e.id))===json)continue;
+  writes.push(db.prepare('INSERT INTO garden_river_events VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET updated_ms=excluded.updated_ms,payload=excluded.payload WHERE excluded.updated_ms>=garden_river_events.updated_ms').bind(e.id,e.start,now,json));
  }
  for(let i=0;i<writes.length;i+=40)await db.batch(writes.slice(i,i+40));
  return distinctEpisodes([...byId.values()]);
