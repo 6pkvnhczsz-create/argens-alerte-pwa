@@ -1,5 +1,5 @@
-// GitHub Actions -> Cloudflare trusted, read-only hydrometric snapshot.
-// GitHub OIDC signature and repository/workflow provenance are mandatory.
+// Shared snapshots for the Cloudflare timer and the secondary signed publisher.
+// Only external writes require GitHub OIDC signature and repository/workflow verification.
 // The snapshot is only a fallback to Hub'Eau; stale/unverified data is never used.
 import { assertFresh, validHydroStation } from './water-sources.mjs';
 import { UPSTREAM_STATIONS } from './early-signals.mjs';
@@ -130,19 +130,22 @@ export async function ingestSnapshot(db,payload,{runId='',now=Date.now()}={}){
  if(result.meta?.changes!==0)await db.prepare('DELETE FROM vigicrues_backup_failures WHERE station_code=?').bind(station).run();
  return {ok:true,stored:result.meta?.changes!==0,station,observedAt:new Date(newest).toISOString(),readings:points.length};
 }
+function snapshotTransport(row){
+ return !row?null:String(row.run_id).startsWith('cf:')?'cloudflare-cron':'github-actions';
+}
 export async function storedVigicruesObservations(db,code,{limit=100,now=Date.now()}={}){
  if(!isUsableStation(code))throw Error('Invalid backup station');
  if(!db)throw Error('Backup storage unavailable');
  if(!await isActiveBackupStation(db,code))throw Error('Station has neither active subscribers nor permanent backup coverage');
- const row=await db.prepare('SELECT latest_ms,received_ms,readings_json FROM vigicrues_backup_snapshots WHERE station_code=?').bind(code).first();
- if(!row)throw Error('No GitHub backup snapshot received');
- if(!Number.isSafeInteger(row.received_ms)||row.received_ms>now+FUTURE_TOLERANCE_MS||now-row.received_ms>MAX_STORE_AGE_MS)throw Error('GitHub backup delivery outdated');
+ const row=await db.prepare('SELECT latest_ms,received_ms,readings_json,run_id FROM vigicrues_backup_snapshots WHERE station_code=?').bind(code).first();
+ if(!row)throw Error('No backup snapshot received');
+ if(!Number.isSafeInteger(row.received_ms)||row.received_ms>now+FUTURE_TOLERANCE_MS||now-row.received_ms>MAX_STORE_AGE_MS)throw Error('Vigicrues backup delivery outdated');
  const stored=JSON.parse(row.readings_json);
  // Points at the four-day cutoff naturally age out. Drop them rather than
- // rejecting an otherwise fresh series after a five-minute GitHub delay.
+ // rejecting an otherwise fresh series after a five-minute delay.
  const recent=stored.filter(p=>Number.isSafeInteger(p?.time)&&p.time>=now-MIN_OBSERVATION_MS&&p.time<=now+FUTURE_TOLERANCE_MS);
  const verified=parseSnapshotPayload({station:code,collectedAt:now,readings:recent.map(x=>[x.time,x.mm])},now);
- return {source:'vigicrues',transport:'github-actions',points:verified.slice(0,Math.min(limit,700)),receivedAt:new Date(row.received_ms).toISOString()};
+ return {source:'vigicrues',transport:snapshotTransport(row),points:verified.slice(0,Math.min(limit,700)),receivedAt:new Date(row.received_ms).toISOString()};
 }
 // Read-only delivery diagnostics: receipt time and actual observation time
 // are deliberately separate. Never use these statuses to calculate flood alerts.
@@ -159,8 +162,16 @@ export function classifyBackupDelivery(row,now=Date.now()){
 export async function backupDeliveryStatus(db,code,{now=Date.now()}={}){
  if(!db||!isUsableStation(code))throw Error('Backup status unavailable');
  if(!await isActiveBackupStation(db,code))return classifyBackupDelivery(null,now);
- const row=await db.prepare('SELECT latest_ms,received_ms FROM vigicrues_backup_snapshots WHERE station_code=?').bind(code).first();
- return classifyBackupDelivery(row,now);
+ const row=await db.prepare('SELECT latest_ms,received_ms,run_id FROM vigicrues_backup_snapshots WHERE station_code=?').bind(code).first();
+ const status={...classifyBackupDelivery(row,now),transport:snapshotTransport(row)};
+ // A rolling deployment or missing diagnostics table must not hide an existing backup.
+ try{
+  const log=await db.prepare('SELECT scheduled_ms,checked_ms,result,success_ms,previous_ms FROM vigicrues_cron_status WHERE station_code=?').bind(code).first();
+  const iso=ms=>Number.isSafeInteger(ms)?new Date(ms).toISOString():null;
+  if(log)status.cloudflare={scheduledAt:iso(log.scheduled_ms),checkedAt:iso(log.checked_ms),result:log.result,
+   lastSuccessAt:iso(log.success_ms),previousSuccessAt:iso(log.previous_ms)};
+ }catch{}
+ return status;
 }
 export const SNAPSHOT_MAX_BODY=MAX_INGEST_BYTES;
 export const SNAPSHOT_AUDIENCE=AUDIENCE;

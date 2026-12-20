@@ -130,6 +130,7 @@ test('all named backend imports resolve to existing exported symbols', () => {
   'push-worker/src/index.js',
   'push-worker/src/water-sources.mjs',
   'push-worker/src/vigicrues-snapshot.mjs',
+  'push-worker/src/cloudflare-backup.mjs',
   'push-worker/src/early-signals.mjs',
   'push-worker/src/feedback-translation.mjs',
   'push-worker/src/radar-map.mjs',

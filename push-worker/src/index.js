@@ -8,6 +8,7 @@ import {archiveLocalRain} from "./local-rain.mjs";
 
 // Private Worker-to-Worker RPC; not exposed as a public HTTP route.
 import { WorkerEntrypoint } from 'cloudflare:workers';
+import { BACKUP_CRON, refreshVigicruesBackups } from './cloudflare-backup.mjs';
 import { runGardenBridge } from './garden-bridge.mjs';
 import { getHydroObservations, readVigicruesObservations, validHydroStation } from './water-sources.mjs';
 import { verifyGitHubActionToken, ingestSnapshot, storedVigicruesObservations, activeBackupStationCodes, markVigicruesUnavailable, backupDeliveryStatus, SNAPSHOT_MAX_BODY } from './vigicrues-snapshot.mjs';
@@ -204,7 +205,6 @@ async function bestVigicruesBackup(env,code,limit=100){
  }catch(snapshotError){
   console.warn('Stored Vigicrues backup not available',code,String(snapshotError?.message||snapshotError));
   // Preserve the existing direct API as an emergency tertiary path.
-  // It currently returns HTTP 403 from Cloudflare, but may become reachable later.
   return readVigicruesObservations(code,{limit});
  }
 }
@@ -640,7 +640,7 @@ export default {
   if(url.pathname==='/api/diagnostics/version'&&request.method==='GET')
    return json(request,{ok:true,service:'argens-alerte-push',
     version:'hydrometry-failover-2026-11-18-v2',
-    upstreamBackup:'vigicrues',backupTransport:'github-actions',
+    upstreamBackup:'vigicrues',backupTransport:'cloudflare-cron',backupIntervalMinutes:5,
     permanentBackupStations:6,upstreamSignedSnapshots:true,
     piafGatewayFallback:true,knownArgensStation:true});
   // Read-only diagnostics for four independent public data sources.
@@ -728,9 +728,9 @@ export default {
     const checks=await Promise.all([STATION,...UPSTREAM_STATIONS.map(x=>x.code)].map(async code=>{
      try{
       const result=await storedVigicruesObservations(env.DB,code,{limit:2});
-      return {code,status:'available',transport:'github-actions',
+      return {code,status:'available',transport:result.transport,
        observedAt:new Date(result.points[0].time).toISOString()};
-     }catch{return {code,status:'unavailable',transport:'github-actions'}}
+     }catch{return {code,status:'unavailable',transport:null}}
     }));
     return {status:checks.some(x=>x.status==='available')?'available':'unavailable',
      coveredCount:checks.filter(x=>x.status==='available').length,
@@ -1430,13 +1430,19 @@ export default {
   return json(request,{error:'Not found'},404);
  },
  async scheduled(event,env,ctx){
+  if(event.cron===BACKUP_CRON){
+   const result=await refreshVigicruesBackups(env.DB,event.scheduledTime);
+   console.log('Vigicrues scheduled backup',result);
+   return;
+  }
+  if(event.cron!=='*/5 * * * *')return;
   const riverArchive=archiveRiverForecasts(env).catch(e=>console.error('River forecast archive failed',String(e)));
   // Rivière Alerte's four independent safety checks are kept unchanged.
   ctx.waitUntil(scheduledCheck(env).catch(async e=>{console.error('Scheduled check failed',String(e));await recordMonitorStatus(env,false,e)}));
   ctx.waitUntil(checkRainForecast(env).catch(e=>console.error('Rain forecast check failed',String(e))));
   ctx.waitUntil(checkPersonalStations(env).catch(e=>console.error('Personal stations check failed',String(e))));
   ctx.waitUntil(refreshEarlySignals(env,{backupReader:(code,limit)=>bestVigicruesBackup(env,code,limit)}).catch(e=>console.error('Early signals refresh failed',String(e))));
-  // Reuse this existing 5-minute cron, WITHOUT creating another trigger.
+  // The garden bridge stays on the original five-minute schedule.
   // Any garden failure is caught inside the bridge and cannot block flood checks.
   ctx.waitUntil(runGardenBridge(env));
   ctx.waitUntil(archiveSoil(env).catch(e=>console.error('Soil archive unavailable',e?.name)));
