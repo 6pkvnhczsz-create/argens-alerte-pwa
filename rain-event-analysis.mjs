@@ -68,6 +68,36 @@ export function reasonsFor(e){
  return reasons;
 }
 
+// Derive both intervals on read, including for previously saved episodes.
+// The first qualifying measurement is an observation, not an interpolated crossing.
+// A reference snapshot uses only the readings available in that snapshot.
+export function riverTiming(e,original=false){
+ const snapshot=original?e.original:null;
+ if(original&&!snapshot)return null;
+ const burst=!original&&e.burst;
+ const hourAt=original?snapshot.hourAt:e.hourAt;
+ const hour=original?snapshot.hour:e.maxHour;
+ const period=burst?.mm>0?burst:finite(hourAt)&&hour>0?{start:hourAt,end:hourAt+H,mm:hour}:null;
+ if(!period||!finite(period.start)||!finite(period.end)||period.end<=period.start)return null;
+ const trace=original?(snapshot.levels||[]).filter(([t])=>t>=e.start&&t<=snapshot.asOf):(e.trace||[]);
+ const base=original?(finite(snapshot.base)?Math.round(snapshot.base*1000):null):e.base;
+ const index=finite(base)?trace.findIndex(([,mm])=>finite(mm)&&mm-base>=criteria.rise*10):-1;
+ const riseAt=index>=0?trace[index][0]:!original&&finite(base)?e.riseAt:null;
+ const prior=index>0?trace[index-1]:null;
+ const source=original?snapshot:e;
+ const time=at=>finite(at)?{at,delayMs:at-period.end}:null;
+ const peak=source.delta===0||(!original&&trace.length<2&&!finite(source.delta))?null:time(source.peakAt);
+ return {
+  period,source:original?'snapshot':burst?.mm>0?'rolling':'hour',
+  base,approx:!!snapshot?.approx,
+  measured:trace.length>1,flat:source.delta===0,pending:!original&&e.stop<e.until,
+  rise:time(riseAt),peak,
+  change:index>=0?round((trace[index][1]-base)/10):null,
+  riseToPeakMs:peak&&finite(riseAt)&&peak.at>=riseAt?peak.at-riseAt:null,
+  preceding:prior&&riseAt-prior[0]>15*60000?{at:prior[0],change:round((prior[1]-base)/10)}:null
+ };
+}
+
 // Use a moving hour ending at each observed increase. Whole counter increments
 // only, including across midnight. Never distribute a long gap by interpolation.
 function rainWindows(spans,now){
@@ -120,7 +150,7 @@ export function analyse(report,river,regional,stations,now,soil=[],recentOnly=fa
   for(let i=0;i<data.length;i++){
    const p=data[i];
    if(i&&p.observed_at-data[i-1].observed_at>900000)gap=true;
-   if(finite(base)&&!riseAt&&p.level_mm-base>=50)riseAt=p.observed_at;
+   if(finite(base)&&!riseAt&&p.level_mm-base>=criteria.rise*10)riseAt=p.observed_at;
    while(j<i&&p.observed_at-data[j].observed_at>65*60000)j++;
    const dt=p.observed_at-data[j].observed_at;
    if(dt>=55*60000)speed=Math.max(speed??0,(p.level_mm-data[j].level_mm)*H/dt/10);

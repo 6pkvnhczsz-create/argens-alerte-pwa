@@ -1,4 +1,4 @@
-import {criteria,reasonsFor,distinctEpisodes} from '../../rain-event-analysis.mjs';
+import {criteria,reasonsFor,distinctEpisodes,riverTiming} from '../../rain-event-analysis.mjs';
 const H=3600000, finite=Number.isFinite;
 const options={timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit'};
 const time=new Intl.DateTimeFormat('de-DE',{...options,day:'2-digit',month:'2-digit',year:'numeric'});
@@ -27,6 +27,45 @@ const output=(p)=>[finite(p.pct)?num(p.pct,' %'):'',finite(p.raw)?'Rohwert '+p.r
 const soilValue=e=>e.soil?.length?e.soil.map(p=>'Sonde '+Number(p.sensor)+' · '+output(p)+'<small>'+stamp(p.at)+'</small>').join('<br>'):e.ref?'Noch nicht gemessen':'Kein zeitnaher Wert';
 const row=(label,cells)=>'<tr><th scope="row">'+label+'</th>'+cells.map(c=>'<td>'+c+'</td>').join('')+'</tr>';
 
+function delayText(t,kind){
+ if(!t)return 'Zeitpunkt offen';
+ const point=t[kind];
+ if(!point){
+  if(kind==='rise'&&!finite(t.base))return 'Startwert fehlt';
+  if(!t.measured)return 'Zu wenige Werte';
+  if(kind==='peak'&&t.flat)return 'Kein Anstieg';
+  return t.pending?'Noch nicht gemessen':'Nicht gemessen';
+ }
+ const ms=point.delayMs;
+ if(!ms)return 'Zum Ende';
+ const value=(t.approx?'ca. ':'')+(Math.abs(ms)<60000?'&lt; 1 min':duration(Math.abs(ms)/H));
+ return value+(ms<0?' vor Ende':' danach');
+}
+function timingPanel(e,original=false,anchor=false){
+ const t=riverTiming(e,original);
+ if(!t)return '<p class="status">Die Verzögerung ist offen. Der stärkste Regen lässt sich zeitlich nicht sicher zuordnen.</p>';
+ const {start,end,mm}=t.period;
+ const label=t.source==='snapshot'?'Stärkste sichtbare Stunde':t.source==='hour'?'Stärkste volle Stunde':'Stärkster gemessener Regen';
+ const when=at=>(day.format(at)!==day.format(start)?day.format(at).slice(0,6)+' ':'')+clock(at)+' Uhr';
+ const item=(kind,name)=>`<li><span>${name}${t[kind]?'<small>'+when(t[kind].at)+'</small>':''}</span><b>${delayText(t,kind)}</b></li>`;
+ const prior=t.preceding;
+ const note=prior?`<small class="timing-note">Zwischen ${clock(prior.at)} Uhr (${plus(prior.change)}) und ${clock(t.rise.at)} Uhr (${plus(t.change)}) fehlen Messungen. Wann genau der Pegel um ${criteria.rise} cm gestiegen war, bleibt offen.</small>`:'';
+ const id=anchor?' id="zeiten-'+e.number+'"':'';
+ return `<div class="timing"${id}>
+ <h3>Wann stieg der Argens?</h3>
+ <p>${label} · ${num(mm,' mm')}<br>${clock(start)}–${clock(end)} Uhr · ab ${clock(end)} Uhr gerechnet</p>
+ <ul>${item('rise','Erstmals mind. <span class="unit">+'+criteria.rise+' cm</span>')}
+ ${item('peak',t.pending?'Bisher höchster Messwert':'Höchster Messwert')}</ul>
+ ${t.riseToPeakMs>=60000?'<small class="elapsed">Vom ersten Messwert ab +'+criteria.rise+' cm bis zum '+(t.pending?'bisherigen ':'')+'Höchstwert vergingen '+duration(t.riseToPeakMs/H)+'.</small>':''}
+ ${note}</div>`;
+}
+function compareTime(e,original,kind){
+ const t=riverTiming(e,original);
+ if(!t)return '–';
+ const point=t[kind];
+ return delayText(t,kind)+(point?'<small>'+clock(point.at)+' Uhr'+(t.preceding&&kind==='rise'?' · Messlücke davor':'')+'</small>':'');
+}
+
 function regionalRange(e){
  const all=e.region||[], totals=all.filter(r=>r.n>0&&r.n===r.expected&&finite(r.mm)).map(r=>r.mm);
  const low=Math.min(...totals),high=Math.max(...totals);
@@ -47,12 +86,16 @@ function compare(refs){
  ${pair('Ausgangspegel',(_,s)=>s.approx?'ca. '+num(s.base,' m'):level(s.base*1000))}
  ${pair('Höchster erfasster Pegel',(_,s)=>(s.approx?'ca. '+num(s.peak,' m'):level(s.peak*1000))+'<small>'+clock(s.peakAt)+' Uhr</small>')}
  ${pair('Anstieg',(_,s)=>(s.approx?'ca. ':'')+plus(s.delta))}
- ${pair('Ab Ende der stärksten sichtbaren Stunde',(_,s)=>(s.approx?'ca. ':'')+duration(s.lag)+'<small>bis zum höchsten Messwert</small>')}
+ ${group('Ab Ende der stärksten sichtbaren Stunde')}
+ ${pair('Erster Messwert ab +'+criteria.rise+' cm',e=>compareTime(e,true,'rise'))}
+ ${pair('Höchster Messwert',e=>compareTime(e,true,'peak'))}
  ${group('Aus dem Messarchiv')}
  ${pair('Zeitfenster',e=>e.number==='01'?'Kalendertag · 24 h':'Nacht · 12 h')}
  ${pair('Regen im Zeitfenster',e=>rainLabel(e.rain))}
  ${pair('Stärkste volle Stunde',e=>num(e.maxHour,' mm')+'<small>'+windowLabel(e.hourAt)+'</small>')}
  ${pair('Anstieg',e=>plus(e.delta)+(e.gap?'<small>Pegelreihe lückenhaft</small>':''))}
+ ${pair('Ab Stundenende bis +'+criteria.rise+' cm',e=>compareTime(e,false,'rise'))}
+ ${pair('Ab Stundenende bis zum Höchstwert',e=>compareTime(e,false,'peak'))}
  ${pair('Spanne an den Stationen im Einzugsgebiet',e=>regionalRange(e))}
  ${pair('Bodenfeuchte zu Beginn',e=>soilValue(e))}
  ${group('Regen vor Beginn des Zeitfensters')}
@@ -124,7 +167,7 @@ function detailsFor(e,refs,catalogue){
  ['Stärkste volle Stunde',num(e.maxHour,' mm'),windowLabel(e.hourAt)],
  ['Ausgangspegel',level(e.base),stamp(e.baseAt)],['Höchster erfasster Pegel',level(e.peak),stamp(e.peakAt)],
  ['Pegelanstieg',plus(e.delta)],['Maximaler Anstieg pro Stunde',num(e.speed,' cm/h')],
- ['Erster Messwert ab +5 cm',stamp(e.riseAt),finite(e.riseAt)?duration((e.riseAt-e.start)/H)+' nach Beginn':''],
+ ['Erster Messwert ab +'+criteria.rise+' cm',stamp(e.riseAt),finite(e.riseAt)?duration((e.riseAt-e.start)/H)+' ab Beginn der gesamten Regenphase':''],
  ['Ab Ende der stärksten vollen Stunde',duration(e.peakLag),'bis zum höchsten Messwert'],
  ['Letzte kräftige Stunde vor dem Maximum',finite(e.mainEnd)?windowLabel(e.mainEnd-H):'–',finite(e.lag)?duration(e.lag)+' bis zum höchsten Messwert':''],
  ['Bodenfeuchte zu Beginn',soilValue(e)],
@@ -135,6 +178,7 @@ function detailsFor(e,refs,catalogue){
  const difference=e.complete&&!e.ref?refs.filter(r=>r.complete&&e.start>=r.stop).map(r=>`<p>Abweichung zu Referenz ${r.number} · Regen ${num(e.rain.mm-r.rain.mm,' mm')} · Anstieg ${plus(e.delta-r.delta)} · unterschiedliche Zeitfenster</p>`).join(''):'';
  return `${evidence(e)}${chart(e)}
  <details><summary>Alle Messwerte und Regen vor Beginn</summary>
+ ${e.ref?'<h3>Aus dem Messarchiv</h3>'+timingPanel(e):''}
  <dl>${metrics.map(([k,v,s])=>`<div><dt>${k}</dt><dd>${v}</dd>${s?'<small>'+s+'</small>':''}</div>`).join('')}</dl>
  ${similar}${difference}</details>${regional(e)}`;
 }
@@ -166,18 +210,10 @@ function keyValues(rain,delta,peak,peakAt,approx=false){
  </dl>`;
 }
 function explanation(e){
- const reasons=reasonsFor(e),burst=e.burst;
  const sentence=[];
- if(reasons.includes('hour')){
-  const minutes=burst?Math.ceil((burst.end-burst.start)/60000):60;
-  sentence.push('In '+(minutes<1?'weniger als einer Minute':minutes===1?'einer Minute':minutes+' Minuten')+' fielen '+num(burst?.mm??e.maxHour,' mm')+' Regen.');
- }else if(reasons.includes('total')){
-  sentence.push('Über die gesamte Regenphase kamen '+num(e.rain.mm,' mm')+' zusammen.');
- }
  if(!finite(e.base)||!finite(e.peak))sentence.push('Der Pegelanstieg lässt sich mit den vorhandenen Messungen noch nicht bestimmen.');
  else if(e.delta>0){
   sentence.push('Der Argens stieg von '+level(e.base)+' auf '+level(e.peak)+'.');
-  if(finite(e.riseAt)&&e.riseAt>e.start)sentence.push('Nach '+duration((e.riseAt-e.start)/H)+' wurde erstmals ein Anstieg um mindestens '+criteria.rise+' cm gemessen.');
  }else if(e.trace?.length>1)sentence.push('Kein Messwert lag über dem Ausgangspegel von '+level(e.base)+'.');
  else sentence.push('Für den Verlauf fehlt noch ein zweiter Pegelwert.');
  return sentence.join(' ');
@@ -189,7 +225,7 @@ function headline(e){
 function episode(e,refs,all,now,offline,hero=false){
  const badge=status(e,now,offline);
  const body=`${keyValues(e.rain.mm,e.delta,e.peak,e.peakAt)}
- <p class="story">${explanation(e)}</p>${quality(e)}`;
+ <p class="story">${explanation(e)}</p>${timingPanel(e)}${quality(e)}`;
  const detail=detailsFor(e,refs,all);
  if(hero)return `<section class="lead" id="aktuell">
  <div class="topline"><b>Letztes relevantes Ereignis</b><span>${badge}</span></div>
@@ -206,7 +242,7 @@ function reference(e,refs,all){
  <summary>Referenz ${e.number} · ${title(e)}
  <small>Erste Aufzeichnung · ${num(s.rain,' mm')} · Pegel ${s.approx?'ca. ':''}${plus(s.delta)} · Regen unvollständig</small></summary>
  ${keyValues(s.rain,s.delta,s.peak*1000,s.peakAt,s.approx)}
- <p>Der höchste erfasste Pegel lag ${s.approx?'etwa ':''}${duration(s.lag)} nach dem Ende der stärksten sichtbaren Regenstunde (${windowLabel(s.hourAt)}).</p>
+ ${timingPanel(e,true,true)}
  ${detailsFor(e,refs,all)}</details>`;
 }
 function method(){
@@ -217,6 +253,9 @@ function method(){
  <li>Regen am Haus und ein Anstieg des Argens um mindestens ${criteria.rise} cm ab dem ersten Pegelwert der Phase.</li></ul>
  <p>Nach ${criteria.breakHours} Stunden ohne gemessenen Regenzuwachs beginnt beim nächsten Regen eine neue Phase. Messlücken können die Einteilung verändern. Die App beobachtet den Pegel noch ${criteria.followHours} Stunden nach dem letzten Regen oder bis zur nächsten Phase. So kann auch ein kleiner Schauer nachträglich relevant werden.</p>
  <p>Die Uhrzeiten zeigen den ersten und letzten erfassten Regen in Ortszeit. Der Anstieg reicht vom Ausgangspegel bis zum höchsten gemessenen Stand. Fehlt in den ersten 15 Minuten ein Pegelwert, bleibt der Anstieg offen. Ein Strich bedeutet, dass ein Wert fehlt oder unklar ist.</p>
+ <h3>Wie wird die Verzögerung berechnet?</h3>
+ <p>Beide Zeiten zählen ab dem Ende des regenreichsten gemessenen Abschnitts von bis zu 60 Minuten. Bei gleichem Niederschlag zählt der erste Abschnitt. Die ursprünglichen Referenzen verwenden die stärkste sichtbare Uhrstunde. Für ältere Daten ohne feine Zeitauflösung zählt die stärkste vollständig erfasste Uhrstunde.</p>
+ <p>Die erste Zeit zeigt, wann der Pegel erstmals mindestens ${criteria.rise} cm über dem Ausgangswert der gesamten Regenphase gemessen wurde. Die zweite gehört zum höchsten gemessenen Pegel. „Vor Ende“ bedeutet, dass der Messwert schon vor dem Ende des stärksten Regens vorlag. Bei laufender Beobachtung können sich beide Zeiten noch ändern. Messlücken werden nicht aufgefüllt.</p>
  <p>Die Erkennung nutzt ganze Zählerdifferenzen in einem gleitenden Zeitfenster. Das Diagramm zeigt nur vollständig erfasste Uhrstunden und gesondert gekennzeichnete Referenzwerte. Eine kräftige Uhrstunde umfasst mindestens 2 mm. Der Anstieg pro Stunde beruht auf Messpaaren im Abstand von 55 bis 65 Minuten.</p>
  <p>Die Kriterien dienen der Rückschau. Ein zeitlicher Zusammenhang ergibt weder eine sichere Ursache noch eine feste Vorwarnzeit.</p></details>`;
 }
@@ -226,7 +265,9 @@ export async function rainTeaser(db,now){
   const result=await db.prepare("SELECT payload FROM garden_river_events WHERE start_ms>=? AND id NOT LIKE 'ref-%' ORDER BY start_ms DESC").bind(now-7*24*H).all();
   const latest=distinctEpisodes(result.results.map(r=>JSON.parse(r.payload))).find(e=>reasonsFor(e).length);
   if(!latest)return '';
-  return `<section style="background:#eff8f8"><strong>Letztes relevantes Regenereignis</strong><p>${interval(latest)}<br>${num(latest.rain.mm,' mm')} · ${finite(latest.delta)?'Pegel '+plus(latest.delta):'Anstieg offen'}</p>${quality(latest)}<a href="/rain-events">Auswertung öffnen →</a></section>`;
+  const t=riverTiming(latest);
+  const timing=t?`<p>Ab Ende des stärksten gemessenen Regens um ${clock(t.period.end)} Uhr<br>Erster Wert ab +${criteria.rise} cm · <b>${delayText(t,'rise')}</b><br>${t.pending?'Bisheriger Höchstwert':'Höchstwert'} · <b>${delayText(t,'peak')}</b></p>`:'';
+  return `<section style="background:#eff8f8"><strong>Letztes relevantes Regenereignis</strong><p>${interval(latest)}<br>${num(latest.rain.mm,' mm')} · ${finite(latest.delta)?'Pegel '+plus(latest.delta):'Anstieg offen'}</p>${timing}${quality(latest)}<a href="/rain-events">Auswertung öffnen →</a></section>`;
  }catch{return '';}
 }
 export function renderEvents(events,offline,soil,now=Date.now()){
@@ -239,7 +280,7 @@ export function renderEvents(events,offline,soil,now=Date.now()){
  const fallback=snapshot?`<section class="lead">
  <div class="topline"><b>Letzter Referenzfall · ${title(last)}</b><span>Erste Aufzeichnung</span></div>
  ${keyValues(snapshot.rain,snapshot.delta,snapshot.peak*1000,snapshot.peakAt,snapshot.approx)}
- <p>Der höchste erfasste Pegel folgte ${snapshot.approx?'etwa ':''}${duration(snapshot.lag)} nach der stärksten sichtbaren Regenstunde. Die Regenmessung war lückenhaft.</p>
+ ${timingPanel(last,true)}<p class="caution">Die Regenmessung war lückenhaft.</p>
  <a href="#ref-${last.number}">Zur Referenz ${last.number}</a></section>`:'';
  const card=e=>episode(e,refs,events,now,offline);
  const open=small.find(e=>e.until>now&&(!main||main.start<e.start));
@@ -269,6 +310,12 @@ export function renderEvents(events,offline,soil,now=Date.now()){
  .topline span{padding:4px 10px;background:#e9f5f2;border-radius:8px;font-size:.86rem}
  .key{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:20px 0}
  .key div{padding:14px 16px}.key dd{font-size:clamp(1.25rem,3.8vw,1.85rem);letter-spacing:-.03em;line-height:1.25}
+ .timing{margin:16px 0;padding:16px 18px;border:1px solid #d5e6e9;border-radius:12px;scroll-margin-top:16px}
+ .timing h3{margin:0 0 6px;font-size:1.08rem}.timing p{margin:0 0 10px;color:#405f70;font-size:.94rem}
+ .timing ul{margin:0;padding:0;list-style:none}.timing li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid #e1ecef}
+ .timing li:last-child{padding-bottom:0}.timing li b{font-size:1.04rem;color:#00665b;text-align:right}
+ .timing .unit{white-space:nowrap}.timing-note,.elapsed{margin-top:12px;line-height:1.45}.timing-note{color:#81500f}
+ @media(max-width:520px){.timing{padding:12px}.timing p,.timing li{font-size:.91rem}.timing li{display:grid;grid-template-columns:1.2fr 1fr;gap:5px}.timing li b{font-size:.97rem}}
  .key div:first-child{background:#edf5fc;color:#185c95}.key div:nth-child(2){background:#e8f6f2;color:#00665b}
  .key small{font-size:.82rem;margin-top:4px}.story{font-size:1.04rem;line-height:1.65}
  .caution{color:#81500f;background:#fff6e6;font-size:.92rem;padding:8px 12px;border-radius:7px}
