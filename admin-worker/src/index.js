@@ -68,7 +68,8 @@ export default {
 
  if(request.method==='GET'&&url.pathname==='/rain-events'){
   const sensor=await soilStatus(env.DB);
-  try{return eventPage(await refresh(env.DB,RAIN_STATIONS),false,sensor)}
+  const archive={},now=Date.now();
+  try{return eventPage(await refresh(env.DB,RAIN_STATIONS,now,null,archive),false,sensor,now,archive)}
   catch(e){
    console.error('Rain analysis unavailable',String(e));
    const saved=await env.DB.prepare('SELECT payload FROM garden_river_events ORDER BY start_ms DESC').all().catch(()=>null);

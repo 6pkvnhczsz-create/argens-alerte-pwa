@@ -1,3 +1,4 @@
+import {regionalDay,regionalMatch} from './rain-regional-history.mjs';
 import {compareRain} from './rain-event-comparison.mjs';
 import {rainReport} from './rain-report.mjs';
 
@@ -152,7 +153,8 @@ export function comparisonIndex(events){
   return {...saved,...ref};
  });
  const history=archive.filter(e=>!e.ref&&reasonsFor(e).length);
- return e=>compareRain(e,history,fixed,riverTiming,criteria.followHours);
+ return e=>({...compareRain(e,history,fixed,riverTiming,criteria.followHours),
+  regional:regionalMatch(e.regionalDay,e.start)});
 }
 
 export function analyse(report,river,regional,stations,now,soil=[],recentOnly=false){
@@ -203,9 +205,50 @@ export function analyse(report,river,regional,stations,now,soil=[],recentOnly=fa
    delta:finite(base)&&data.length>1?round((top.level_mm-base)/10):null,speed,riseAt,
    mainEnd:main?main.t+H:null,lag:main?round((top.observed_at-main.t-H)/H):null};
   event.reasons=reasonsFor(event);
-  if(!event.ref&&event.reasons.length)event.steps=observedSteps(event,spans);
+  if(!event.ref&&event.reasons.length){
+   event.steps=observedSteps(event,spans);
+   event.regionalDay=regionalDay(byStation,start,stop);
+  }
   return event;
  });
+}
+
+// Scan one bounded week per admin reconciliation. The overlap on either
+// side is for seven-day antecedents, multi-day storms and the gauge follow-up.
+// Progress is committed only after the resulting events are safely persisted.
+async function historicalSlice(db,tables,rows,stations,now,info){
+ const sources=[['local_rain_archive',"status='ok' AND today_mm IS NOT NULL"],
+  ['local_rain_history','today_mm IS NOT NULL'],['local_rain_stream','today_mm IS NOT NULL']]
+  .filter(([name])=>tables.has(name));
+ if(!sources.length||!tables.has('river_forecast_archive'))return null;
+ const bounds=await db.prepare(sources.map(([name,filter])=>
+  'SELECT min(checked_at) AS lo,max(checked_at) AS hi FROM '+name+' WHERE '+filter).join(' UNION ALL ')).all();
+ const lower=bounds.results.map(p=>p.lo).filter(finite),upper=bounds.results.map(p=>p.hi).filter(finite);
+ const river=(await db.prepare("SELECT min(observed_at) AS lo,max(observed_at) AS hi FROM river_forecast_archive WHERE station='Y531201001' AND model_version='station-v1' AND level_mm IS NOT NULL").all()).results[0];
+ if(!lower.length||!finite(river?.lo)||!finite(river?.hi))return null;
+ const first=Math.max(Math.min(...lower),river.lo-900000),last=Math.min(Math.max(...upper),river.hi,now);
+ if(last<=first)return null;
+ Object.assign(info,{first:Math.max(first,river.lo),last});
+ const limit=Math.min(Math.floor(now/D)*D-14*D,last);
+ if(limit<=first)return null;
+ await db.prepare('CREATE TABLE IF NOT EXISTS garden_rain_scan (id INTEGER PRIMARY KEY, first_ms INTEGER, through_ms INTEGER, checked_ms INTEGER)').run();
+ const saved=(await db.prepare('SELECT * FROM garden_rain_scan WHERE id=1').all()).results[0];
+ const from=!saved||first<saved.first_ms?first:Math.max(saved.through_ms,first);
+ if(from>=limit)return null;
+ const to=Math.min(from+7*D,limit),lo=from-8*D,hi=Math.min(now,to+7*D);
+ const series={};
+ for(const [name,condition] of sources){
+  series[name]=await rows(name,'checked_at BETWEEN ? AND ? AND '+condition,lo,hi);
+ }
+ const report=rainReport(series.local_rain_history||[],series.local_rain_archive||[],hi,series.local_rain_stream||[]);
+ const data=await rows('river_forecast_archive',"station=? AND model_version='station-v1' AND observed_at BETWEEN ? AND ? ORDER BY observed_at",'Y531201001',lo,hi);
+ const soil=await rows('local_soil_readings','checked_at BETWEEN ? AND ? ORDER BY checked_at,seq',lo,hi);
+ const regional=(await rows('forecast_shadow_rain','hour_utc BETWEEN ? AND ?',new Date(lo).toISOString(),new Date(hi).toISOString()))
+  .map(r=>({...r,t:Date.parse(r.hour_utc)}));
+ const events=analyse(report,data,regional,stations,hi,soil)
+  .filter(e=>!e.ref&&e.start>=from&&e.start<to&&e.until<=hi&&e.reasons.length);
+ if(to<limit)info.through=to;
+ return {events,save:()=>db.prepare('INSERT INTO garden_rain_scan VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET first_ms=excluded.first_ms,through_ms=excluded.through_ms,checked_ms=excluded.checked_ms WHERE excluded.checked_ms>=garden_rain_scan.checked_ms').bind(first,to,now).run()};
 }
 
 // The push Worker can reuse the 80-hour report it just built. The admin
@@ -218,7 +261,7 @@ export async function refreshRecent(db,stations,report,now=Date.now()){
  if(recent.some(w=>w.start<now-2*D))return refresh(db,stations,now);
  return refresh(db,stations,now,report);
 }
-export async function refresh(db,stations,now=Date.now(),recent=null){
+export async function refresh(db,stations,now=Date.now(),recent=null,info={}){
  await db.prepare('CREATE TABLE IF NOT EXISTS garden_river_events (id TEXT PRIMARY KEY, start_ms INTEGER NOT NULL, updated_ms INTEGER NOT NULL, payload TEXT NOT NULL)').run();
  await db.prepare('CREATE INDEX IF NOT EXISTS garden_river_events_time ON garden_river_events(start_ms)').run();
  const read=recent?db.prepare('SELECT payload FROM garden_river_events WHERE start_ms>=?').bind(now-2*D):db.prepare('SELECT payload FROM garden_river_events ORDER BY start_ms DESC');
@@ -226,7 +269,7 @@ export async function refresh(db,stations,now=Date.now(),recent=null){
  const byId=new Map(old.map(e=>[e.id,e]));
  // First read after migration also populates the fixed cases outside the rolling window.
  const missing=references.filter(r=>now>=r.start&&!byId.get(r.id)?.before);
- const since=recent?now-2*D:Math.min(now-21*D,...missing.map(r=>r.start-8*D));
+ const since=recent?now-2*D:Math.min(Math.floor(now/D)*D-21*D,...missing.map(r=>r.start-8*D));
  const tables=new Set((await db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).results.map(r=>r.name));
  async function rows(table,where,...args){
   if(!tables.has(table))return [];
@@ -235,15 +278,21 @@ export async function refresh(db,stations,now=Date.now(),recent=null){
  const live=recent?[]:await rows('local_rain_archive',"checked_at>=? AND status='ok'",since);
  const history=recent?[]:await rows('local_rain_history','checked_at>=?',since);
  const river=await rows('river_forecast_archive',"station=? AND model_version='station-v1' AND observed_at>=? ORDER BY observed_at",'Y531201001',since);
- const regional=(await rows('forecast_shadow_rain','hour_utc>=?',new Date(since).toISOString())).map(r=>({...r,t:Date.parse(r.hour_utc)}));
+ const regional=(await rows('forecast_shadow_rain','hour_utc>=?',new Date(since-D).toISOString())).map(r=>({...r,t:Date.parse(r.hour_utc)}));
  const stream=recent?[]:await rows('local_rain_stream','checked_at>=? AND today_mm IS NOT NULL',since);
  const soil=await rows('local_soil_readings','checked_at>=? ORDER BY checked_at,seq',since-H);
  const report=recent??rainReport(history,live,now,stream);
  const events=analyse(report,river,regional,stations,now,soil,!!recent);
+ let backfill=null;
+ if(!recent){
+  try{backfill=await historicalSlice(db,tables,rows,stations,now,info);}
+  catch(error){info.deferred=true;console.error('Rain history scan deferred',error?.name);}
+ }
  const changed=new Set();
- for(const e of events){
+ const retrospective=new Set(backfill?.events||[]);
+ for(const e of [...retrospective,...events]){
   const before=byId.get(e.id);
-  if(!recent&&e.start<since+7*D&&(!e.ref||before?.before))continue;
+  if(!recent&&!retrospective.has(e)&&e.start<since+7*D&&(!e.ref||before?.before))continue;
   // A delayed poll must not roll a still-active episode back to an older end.
   if(before&&!e.ref&&e.to<before.to&&(!finite(report.end)||report.end<before.to))continue;
   if(before&&((!e.complete&&before.complete&&e.to<=before.to)||(!finite(e.rain.mm)&&finite(before.rain.mm))||(!finite(e.peak)&&finite(before.peak))))continue;
@@ -256,6 +305,8 @@ export async function refresh(db,stations,now=Date.now(),recent=null){
   if(before?.before)for(const h of [24,48,72,168]){
    if(before.before[h]?.ms>e.before[h].ms)e.before[h]=before.before[h];
   }
+  if(before?.regionalDay&&before.regionalDay.end<=e.stop&&(!e.regionalDay||
+     (before.regionalDay.end!==e.regionalDay.end&&before.regionalDay.mm>e.regionalDay.mm)))e.regionalDay=before.regionalDay;
   e.prior=e.before[168];
   if(before?.soil?.length&&!e.soil.length)e.soil=before.soil;
   if(before?.ref&&before.trace?.length>e.trace.length&&before.stop>=e.stop){
@@ -275,7 +326,7 @@ export async function refresh(db,stations,now=Date.now(),recent=null){
  const writes=[];
  for(const e of distinctEpisodes([...byId.values()])){
   const update=changed.has(e.id);
-  if(!update&&(recent||!needsComparison(e)||e.comparison))continue;
+  if(!update&&(recent||!needsComparison(e)||(e.comparison&&!backfill?.events.length)))continue;
   // Also migrate archived episodes that predate automatic comparisons.
   const next=needsComparison(e)?{...e,comparison:compare(e)}:e;
   const json=JSON.stringify(next);
@@ -284,6 +335,7 @@ export async function refresh(db,stations,now=Date.now(),recent=null){
   writes.push(db.prepare('INSERT INTO garden_river_events VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET updated_ms=excluded.updated_ms,payload=excluded.payload WHERE excluded.updated_ms>=garden_river_events.updated_ms').bind(e.id,e.start,now,json));
  }
  for(let i=0;i<writes.length;i+=40)await db.batch(writes.slice(i,i+40));
+ if(backfill)await backfill.save();
  return distinctEpisodes([...byId.values()]);
 }
 

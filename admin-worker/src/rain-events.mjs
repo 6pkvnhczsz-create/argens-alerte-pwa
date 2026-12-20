@@ -9,7 +9,7 @@ export async function soilStatus(db,now=Date.now()){
   return {sync,recent,now};
  }catch{return {sync:null,recent:[],now};}
 }
-export function eventPage(events,offline=false,soil=null,now=Date.now()){
+export function eventPage(events,offline=false,soil=null,now=Date.now(),archive={}){
  const visible=[...events];
  for(const ref of references){
   if(ref.start>now)continue;
@@ -17,5 +17,5 @@ export function eventPage(events,offline=false,soil=null,now=Date.now()){
   if(saved)Object.assign(saved,{number:ref.number,original:ref.original});
   else if(offline)visible.push(analyse({spans:[],bins:new Map()},[],[],[],now).find(e=>e.id===ref.id));
  }
- return renderEvents(visible,offline,soil,now);
+ return renderEvents(visible,offline,soil,now,archive);
 }

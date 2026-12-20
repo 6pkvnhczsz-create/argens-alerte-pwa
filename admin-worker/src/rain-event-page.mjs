@@ -1,3 +1,6 @@
+import {regionalArchive as historyData} from '../../rain-regional-data.mjs';
+import {regionalCases} from '../../rain-regional-history.mjs';
+import {RAIN_STATIONS} from '../../rain-stations.mjs';
 import {matchLimits} from '../../rain-event-comparison.mjs';
 import {comparisonIndex,criteria,reasonsFor,distinctEpisodes,riverTiming} from '../../rain-event-analysis.mjs';
 const H=3600000, finite=Number.isFinite;
@@ -287,6 +290,72 @@ function archiveTable(e,c){
  ${typical('Anstieg',stats.delta,n=>num(n,' cm'))}${typical('Bis +'+criteria.rise+' cm',stats.rise,offset)}${typical('Bis zum Maximum',stats.peak,offset)}
  </tbody></table></div><small>Der Median ist der mittlere Wert der sortierten Messungen. ${c.minutes?'Hier zählt der Verlauf in '+stage(c.minutes)+'.':'Die Verzögerungen zählen ab Ende des stärksten gemessenen Regenabschnitts.'} Die Werte beschreiben vergangene Ereignisse.</small>`:'<p>Für einen typischen Verlauf braucht die App mindestens '+matchLimits.minimum+' ähnliche Fälle.</p>'}`;
 }
+const historicalId=c=>'region-'+new Date(c.end).toISOString().slice(0,10);
+const stationNames=new Map(RAIN_STATIONS);
+const regionalReady=c=>c.gap<=historyData.maxGap;
+function regionDetail(c){
+ const count=c.amounts.filter(finite).length;
+ const lag=c.peakAt-c.hourAt;
+ const delay=!c.hour?'Unklar':lag===0?'Gleichzeitig':duration(Math.abs(lag)/H)+(lag<0?' vorher':' danach');
+ const base=c.base!==null?' · Start '+level(c.base)+' · Anstieg '+plus((c.peak-c.base)/10):' · Startpegel offen';
+ return `<details class="historical-row">
+ <summary>${day.format(c.peakAt)} · ${level(c.peak)}<small>${num(c.mm,' mm')} in 24 h · ${count} Stationen</small></summary>
+ <div id="${historicalId(c)}" class="regional-target">
+ <p><b>Regen im Einzugsgebiet</b><br>${stamp(c.end-24*H)} bis ${stamp(c.end)} Uhr<br>Mittlerer Stationswert (Median) · <b>${num(c.mm,' mm')}</b></p>
+ <p>Stärkster Stundenwert im Median · <b>${num(c.hour,' mm')}</b><br>Messzeit ${stamp(c.hourAt)} Uhr</p>
+ <p><b>Höchster gemessener Pegel · ${level(c.peak)}</b><br>${stamp(c.peakAt)} Uhr${base}</p>
+ ${regionalReady(c)?`<p>Abstand zum stärksten Stundenwert · <b>${delay}</b></p>`:'<p class="caution">Größere Pegellücke. Dieser Fall bleibt aus dem automatischen Vergleich heraus.</p>'}
+ <small>${c.n} Pegelmessungen bis ${stamp(c.end+24*H)} Uhr. Größter Messabstand einschließlich der Ränder · ${duration(c.gap/60)}. Der tatsächliche Höchststand kann zwischen Messungen liegen.</small>
+ <details><summary>Regen an den einzelnen Stationen</summary>
+ <table><thead><tr><th>Messstation</th><th>24 Stunden</th></tr></thead><tbody>
+ ${c.amounts.map((v,i)=>row(esc(stationNames.get(historyData.stationIds[i])||historyData.stationIds[i]),[num(v,' mm')])).join('')}
+ </tbody></table><small>Ein Strich bedeutet, dass mindestens ein Stundenwert fehlt.</small></details>
+ </div></details>`;
+}
+function regionalComparison(e,c){
+ const m=c.regional;
+ if(!m)return '';
+ const past=regionalCases.find(r=>r.end===m.end);
+ if(!past)return '';
+ return `<div class="regional-match"><b>Ähnliche Regenmenge im Einzugsgebiet</b>
+ <p>An ${m.count} gemeinsamen Stationen lag der Median in 24 Stunden bei ${num(m.current,' mm')}, im Vergleichsfall bei ${num(m.prior,' mm')}. Der höchste damals gemessene Pegel lag bei ${level(past.peak)}.</p>
+ <small>Regen bis ${stamp(e.regionalDay.end)} Uhr. Nur regionale Messwerte. Die Pegelhöhe von damals ist keine Vorhersage.</small>
+ <a href="#${historicalId(past)}">Fall vom ${day.format(past.peakAt)} ansehen</a></div>`;
+}
+function historyPanel(episodes,archive,main,now,offline){
+ const available=historyData.cases.filter(c=>c.end+24*H<=now);
+ const ready=available.filter(regionalReady).reverse(),partial=available.filter(c=>!regionalReady(c)).reverse();
+ const home=episodes.filter(e=>e.comparison?.learned&&!e.comparison?.overlaps?.length);
+ const top=[...ready].sort((a,b)=>b.peak-a.peak).slice(0,3);
+ const years=[...new Set(ready.map(c=>new Date(c.peakAt).getUTCFullYear()))];
+ const span=finite(archive.first)&&finite(archive.last)?'Gemeinsamer Zeitraum von '+day.format(archive.first)+' bis '+day.format(archive.last)+'.':'';
+ const progress=archive.deferred?'Der nächste Abgleich setzt die Archivsuche fort.':archive.through?'Ältere Messungen werden schrittweise geprüft. Bearbeitet bis '+day.format(archive.through)+'.':'';
+ return `<section class="historical" id="historie">
+ <h2>Historische Referenzfälle</h2>
+ <p>${ready.length} regionale Fälle · ${home.length} zusätzliche Fälle am Haus</p>
+ <details><summary>Archiv am Haus · ${home.length}${archive.through?' · Auswertung läuft':''}</summary>
+ <p>${offline?'Gespeicherter Stand. ':''}${span} ${progress}</p>
+ <small>Hier zählen relevante Ereignisse mit durchgehenden Regen- und Pegeldaten und zwölf Stunden Nachbeobachtung. Die beiden festen Dezemberfälle sind separat aufgeführt.</small>
+ ${home.map(e=>`<p><a href="#${main?.id===e.id?'aktuell':'haus-'+Number(e.start)}">${stamp(e.start)} Uhr</a> · ${num(e.rain.mm,' mm')} · Pegel ${plus(e.delta)}</p>`).join('')}
+ </details>
+ ${ready.length?`<h3>Die höchsten gemessenen Pegel im Regionalarchiv</h3>
+ <div class="historic-highs">${top.map(c=>`<a href="#${historicalId(c)}">${day.format(c.peakAt)}<strong>${level(c.peak)}</strong><small>${num(c.mm,' mm')} in 24 h</small></a>`).join('')}</div>
+ <small>Regen im Einzugsgebiet · Median der Stationssummen. Diese Werte werden getrennt vom Regen am Haus verglichen.</small>
+ <details class="year-list"><summary>Regionale Fälle nach Jahr · ${ready.length}</summary>
+ ${years.map(y=>{
+  const list=ready.filter(c=>new Date(c.peakAt).getUTCFullYear()===y);
+  return `<details><summary>${y} · ${list.length} ${list.length===1?'Fall':'Fälle'}</summary>${list.map(regionDetail).join('')}</details>`;
+ }).join('')}</details>`:''}
+ ${partial.length?`<details><summary>Weitere Zeiträume mit Pegellücken · ${partial.length}</summary>${partial.map(regionDetail).join('')}</details>`:''}
+ <details><summary>Wie wurden die Fälle ausgewählt?</summary>
+ <p>Von Januar 2015 bis Oktober 2026 wurden die stündlichen Regenwerte der elf Stationen im Einzugsgebiet mit ${historyData.readings.toLocaleString('de-DE')} Pegelmessungen in Roquebrune abgeglichen. Der Pegel spielte bei der Auswahl der Regentage keine Rolle.</p>
+ <p>Mindestens ${historyData.minSites} Stationen müssen jeweils 24 Stunden vollständig erfasst haben. Der mittlere Wert der sortierten Stationssummen muss mindestens ${historyData.minMm} mm betragen. Bei überlappenden Zeiträumen hat der höhere Regenwert Vorrang. Ein längeres Unwetter kann mehrere getrennte Abschnitte enthalten.</p>
+ <p>Der höchste Pegelmesswert stammt aus dem Regenzeitraum und den folgenden 24 Stunden. Bleiben mehr als ${historyData.maxGap/60} Stunden ohne Pegelmessung, erscheint der Zeitraum nur als Zusatzinformation. Für ${historyData.windows-historyData.cases.length} weitere Regenzeiträume lagen zu wenige verwendbare Pegelwerte vor.</p>
+ <p>Für den Zeitabstand zählt die Messzeit des höchsten stündlichen Stationsmedians. Die Messabstände reichen oft nicht aus, um den ersten Anstieg um 5 cm zuverlässig einzugrenzen. Ein Startpegel wird nur bei einer Messung in den ersten 15 Minuten angegeben.</p>
+ <p>Bei neuen Ereignissen werden dieselben Stationen über 24 Stunden verglichen. Der passendste Fall hat den kleinsten Unterschied im Median bei höchstens Faktor ${num(matchLimits.rainFactor)}. Die Ergebnisse dienen der Rückschau.</p>
+ <small>Quellen · <a href="https://www.data.gouv.fr/datasets/donnees-climatologiques-de-base-horaires">Météo-France, RR1 (Var)</a> · <a href="https://www.hydro.eaufrance.fr/stationhydro/Y531201001/fiche">HydroPortail, Y531201001</a> · Archivstand November 2026. Zeiten in Ortszeit Paris.</small>
+ </details></section>`;
+}
 function comparisonPanel(e,c,hero){
  if(!c)return '';
  const limited=c.fixed.filter(r=>r.partial).map(r=>esc(r.number));
@@ -298,6 +367,7 @@ function comparisonPanel(e,c,hero){
  <p>${c.best?similarInsight(c):referenceInsight(c)}</p>
  <small>${state}${c.best?' · '+(c.matched===1?'1 ähnlicher Fall':c.matched+' ähnliche Fälle'):''}</small>
  ${qual&&!c.best?'<small class="timing-note">'+qual+'</small>':''}
+ ${regionalComparison(e,c)}
  <details><summary>Vergleich im Detail</summary>
  ${c.best&&c.fixed.length?'<p>'+referenceInsight(c)+'</p>':''}
  ${qual&&c.best?'<small class="timing-note">'+qual+'</small>':''}
@@ -317,7 +387,7 @@ function episode(e,comparison,now,offline,hero=false){
  </section>`;
  return `<details class="entry"><summary>${interval(e)}
  <small>${num(e.rain.mm,' mm')} · ${finite(e.delta)?'Pegel '+plus(e.delta):'Anstieg offen'} · ${badge}</small></summary>
- ${body}${detail}</details>`;
+ <div id="haus-${Number(e.start)}">${body}${detail}</div></details>`;
 }
 function reference(e){
  const s=e.original;
@@ -358,7 +428,7 @@ export async function rainTeaser(db,now){
   return `<section style="background:#eff8f8"><strong>Letztes relevantes Regenereignis</strong><p>${interval(latest)}<br>${num(latest.rain.mm,' mm')} · ${finite(latest.delta)?'Pegel '+plus(latest.delta):'Anstieg offen'}</p>${timing}${quality(latest)}${latest.comparison?'<p>'+ (latest.comparison.best?similarInsight(latest.comparison):referenceInsight(latest.comparison))+'</p>':''}<a href="/rain-events">Auswertung öffnen →</a></section>`;
  }catch{return '';}
 }
-export function renderEvents(events,offline,soil,now=Date.now()){
+export function renderEvents(events,offline,soil,now=Date.now(),archive={}){
  const refs=events.filter(e=>e.ref&&e.original).sort((a,b)=>a.start-b.start);
  const episodes=distinctEpisodes(events).filter(e=>!e.ref);
  const relevant=episodes.filter(e=>reasonsFor(e).length);
@@ -424,14 +494,25 @@ export function renderEvents(events,offline,soil,now=Date.now()){
  .key div:last-child dd{font-size:1.1rem}.key div:last-child small{margin:0}.story{font-size:1rem}
  nav{gap:10px;font-size:.9rem}header{margin:18px 0 14px}.entry,.summary,#regeln,#boden{padding:12px}.lead h2{margin-top:14px}
  .topline span{padding:3px 6px}.range{font-size:.88rem}section details,details details{padding:10px}}
+ .historical h2{margin:0}.historical h3{margin:20px 0 10px}.historical>p{margin:6px 0 12px;color:#49616d}
+ .historic-highs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:10px}
+ .historic-highs a{padding:12px;background:#edf6f6;border:1px solid #d5e6e9;border-radius:9px;text-decoration:none}
+ .historic-highs a:hover{border-color:#087c78}.historic-highs strong{display:block;color:#163447;font-size:1.35rem}
+ .historical-row summary small{display:inline-block;margin-left:10px;padding:0}
+ .regional-target{scroll-margin-top:15px}.regional-target:target{border-left:3px solid #087c78;padding-left:12px}
+ .regional-match{border-top:1px solid #c9dedf;padding-top:12px;margin-top:12px}.regional-match a{display:inline-block;margin-top:6px}
+ @media(max-width:620px){.historic-highs{grid-template-columns:1fr;gap:6px}.historic-highs a{display:grid;grid-template-columns:1fr 1fr;align-items:center;padding:8px 10px}
+ .historic-highs strong{font-size:1.1rem;text-align:right}.historic-highs small{grid-column:span 2}
+ .historical-row summary small{display:block;margin-left:18px}.historical details{padding:10px}.historical details details{margin-left:-5px;margin-right:-5px}nav{justify-content:flex-start;column-gap:13px}}
  </style></head><body>
- <nav><a href="/local-rain">← Lokaler Regen</a><a href="#referenzen">Referenzen</a><a href="/rain-events">Aktualisieren</a></nav>
+ <nav><a href="/local-rain">← Lokaler Regen</a><a href="#historie">Historie</a><a href="#referenzen">Referenzen</a><a href="/rain-events">Aktualisieren</a></nav>
  <main><header><h1>Regen und Pegel</h1>
  <p>Roquebrune · ${offline?'Archivansicht':'Abruf '+stamp(now)+' Uhr'}</p></header>
  ${offline?'<p class="note">Das Archiv konnte nicht aktualisiert werden. Gespeicherte Messwerte und ursprüngliche Referenzen bleiben sichtbar.</p>':''}
  ${open&&!offline?`<p class="note">Weitere Regenphase seit ${stamp(open.start)} Uhr · ${num(open.rain.mm,' mm')}. Der Pegel wird weiter beobachtet.</p>`:''}
  ${main?episode(main,comparison(main),now,offline,true):`${fallback}<p>${episodes.length?'Bisher erfüllt keine automatische Regenphase die Auswahlkriterien.':'Im Archiv sind noch keine automatischen Regenphasen verfügbar.'}</p>`}
  ${method()}
+ ${historyPanel(episodes,archive,main,now,offline)}
  <h2 id="phasen">Archiv</h2>
  ${relevant.map(card).join('')}
  ${small.length?`<details><summary>Weitere Regenphasen (${small.length})<small>Bisher unter den Schwellen oder unvollständig</small></summary>${small.map(card).join('')}</details>`:''}
