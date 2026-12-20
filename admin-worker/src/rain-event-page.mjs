@@ -440,12 +440,12 @@ export async function rainTeaser(db,now){
    <div><span>Erster Wert ab +${criteria.rise} cm</span><b>${delayText(t,'rise')}</b></div>
    <div><span>${t.pending?'Bisheriger Höchstwert':'Höchstwert'}</span><b>${delayText(t,'peak')}</b></div>
   </div>`:'';
-  return `<section class="event-summary">
-   <div class="spread"><h2>Letztes relevantes Regenereignis</h2><a class="open-event" href="/rain-events">Auswertung öffnen →</a></div>
+  return `<div class="event-summary">
+   <h3>Letztes relevantes Regenereignis</h3>
    <p class="event-date">${interval(latest)}</p>
    <div class="event-facts"><b>${num(latest.rain.mm,' mm')} Regen</b><b>${finite(latest.delta)?'Pegel '+plus(latest.delta):'Anstieg offen'}</b></div>
    ${timing}${quality(latest)}${latest.comparison?.best?'<p>'+similarInsight(latest.comparison)+'</p>':''}
-  </section>`;
+  </div>`;
  }catch{return '';}
 }
 export function renderEvents(events,offline,soil,now=Date.now(),archive={}){
@@ -529,7 +529,7 @@ export function renderEvents(events,offline,soil,now=Date.now(),archive={}){
  .event-hours{margin:16px 0 0;display:flex;flex-wrap:wrap;gap:8px}.event-hours a+a{background:#e8f4f4;color:#056560}
  </style></head><body>
  <nav><a href="/analyse">Analyse!</a><a class="hours" href="/analyse#stundenwerte">Stundenwerte</a><a href="/analyse#regen">Regen am Haus</a><a href="#historie">Historie</a><a href="#referenzen">Referenzen</a><a href="/rain-events">Aktualisieren</a></nav>
- <main><header><h1>Regen und Pegel</h1>
+ <main><header><h1>Regenereignisse</h1>
  <p>Roquebrune · ${offline?'Archivansicht':'Abruf '+stamp(now)+' Uhr'}</p></header>
  ${offline?'<p class="note">Das Archiv konnte nicht aktualisiert werden. Gespeicherte Messwerte und ursprüngliche Referenzen bleiben sichtbar.</p>':''}
  ${open&&!offline?`<p class="note">Weitere Regenphase seit ${stamp(open.start)} Uhr · ${num(open.rain.mm,' mm')}. Der Pegel wird weiter beobachtet.</p>`:''}

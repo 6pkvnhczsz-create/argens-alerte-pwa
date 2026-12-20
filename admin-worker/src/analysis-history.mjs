@@ -167,9 +167,8 @@ export async function historyView(db,now,params=new URLSearchParams()){
  const points=data.gauge.filter(r=>r.observed_at>=start&&r.observed_at<end&&r.observed_at<=now&&finite(r.level_mm));
  const hourly=slots;
  const overlaps=data.report.unassigned.filter(p=>p.a<end&&p.b>start);
- const totals=mode==='event'&&event.ref?new Map():data.report.daily;
  return {mode,now,today,selected,last,first,days,picked,older:days.length&&days.at(-1).key>first?shift(last,-7):null,
   newer:last<today?(shift(last,7)>today?today:shift(last,7)):null,
-  start,end,hourly,slots,totals,points,overlaps,event,timing,latest:recent??fixed.at(-1),fixed,
+  start,end,hourly,slots,points,overlaps,event,timing,fixed,
   todayRain:days.find(d=>d.key===today)?.rain,report:newest>now?block.report:null};
 }

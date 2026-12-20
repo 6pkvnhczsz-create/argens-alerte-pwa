@@ -8,10 +8,6 @@ export const localRainStyle=`
 .eventline b{background:#eaf4fe;color:#175d98;border-radius:8px;padding:5px 9px}
 .eventline b+b{background:#e7f6f2;color:#045f58}
 .eventline span{font-size:.87rem;color:var(--soft)}
-#regen .local-values a{text-decoration:none;display:block}
-#regen .local-values a:hover b{text-decoration:underline}
-#regen .local-values a:first-child{color:#175d98}
-#regen .local-values a:last-child{color:#035f57}
 #regen .status-row a{font-size:.86rem}
 #regen .status-row{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px 14px}
 .gauge-status{display:flex;gap:7px;align-items:center;font-size:.86rem;color:var(--soft)}
@@ -19,9 +15,9 @@ export const localRainStyle=`
 .gauge-status.delayed,.caution,.incomplete{color:#8e4908}
 .gauge-status.delayed:before{background:#c66c1a}
 .local-values{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:17px 0 15px}
-.local-values>a{border-radius:12px;padding:14px 16px;background:#eff5f7;color:var(--ink)}
-.local-values>a:first-child{background:#eaf4fe;color:#175d98}
-.local-values>a:last-child{background:#e7f6f2;color:#035f57}
+.local-values>div{border-radius:12px;padding:14px 16px;background:#eff5f7;color:var(--ink)}
+.local-values>div:first-child{background:#eaf4fe;color:#175d98}
+.local-values>div:last-child{background:#e7f6f2;color:#035f57}
 .local-values span{font-size:.92rem;font-weight:600}
 .local-values b{display:block;font-size:1.75rem;letter-spacing:-.04em;margin-top:3px}
 .local-values small{margin-top:0;font-size:.82rem}
@@ -44,11 +40,9 @@ export const localRainStyle=`
 .event-summary .event-delay{display:grid;grid-template-columns:1fr 1fr;gap:10px 20px;margin-top:9px}
 .event-delay span{display:block;color:var(--soft);font-size:.88rem}
 .event-delay b{font-size:1.13rem}
-.event-summary .open-event{display:inline-block;text-decoration:none;background:#e7f6f2;padding:8px 13px;border-radius:9px}
-.open-event:hover{background:#d6efeb;text-decoration:underline}
 .event-summary .caution{font-size:.88rem}
 @media(max-width:720px){
- .local-values{gap:7px}.local-values>a{padding:10px}
+ .local-values{gap:7px}.local-values>div{padding:10px}
  .local-values b{font-size:1.45rem}.local-values span{font-size:.86rem}
  .periods{grid-template-columns:1fr 1fr}
  .metrics.live>div{padding:10px}
@@ -57,7 +51,7 @@ export const localRainStyle=`
 }
 @media(max-width:590px){
  .local-values{margin:12px 0;gap:5px}.metrics.live{gap:5px;margin-top:12px}
- .local-values>a,.metrics.live>div{padding:9px 7px}
+ .local-values>div,.metrics.live>div{padding:9px 7px}
  .local-values span,.metrics.live span{display:block;font-size:.77rem}
  .local-values b,.metrics.live b{font-size:1.18rem}
  .local-values small,.metrics.live small{font-size:.73rem}
@@ -67,7 +61,7 @@ export const localRainStyle=`
 @media(max-width:380px){
  .local-values b,.metrics.live b{font-size:1.04rem}
  .local-values span,.metrics.live span{font-size:.72rem}
- .local-values>a,.metrics.live>div{padding:9px 5px}
+ .local-values>div,.metrics.live>div{padding:9px 5px}
  .local-more{column-gap:4px}.local-more summary{font-size:.79rem}
 }
 `;
@@ -75,10 +69,10 @@ export const localRainStyle=`
 const num=n=>n.toLocaleString('de-DE',{maximumFractionDigits:2});
 const stamp=new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
 const date=t=>stamp.format(t);
-function metric(label,v,href){
+function metric(label,v){
  const known=Number.isFinite(v?.mm);
  const note=!known?'Keine Messung':v.timing?'Aufteilung offen':v.partial?'Datenlücke':'';
- return `<a href="${href}"><span>${label}</span><b>${known?num(v.mm)+' mm':'–'}</b>${note?'<small class="incomplete">'+note+'</small>':''}</a>`;
+ return `<div><span>${label}</span><b>${known?num(v.mm)+' mm':'–'}</b>${note?'<small class="incomplete">'+note+'</small>':''}</div>`;
 }
 function importDetails(info){
  if(!info)return 'Noch kein protokollierter Importlauf';
@@ -102,14 +96,10 @@ export async function rainDiagnostics(db,now,hours){
  return {stream:stream.value??[],sync:sync.value,rain:backup.value?[backup.value]:[],importStatus:importStatus.value};
 }
 
-export function rainPanel(report,{stream,sync,rain,importStatus},now,hours,live){
+export function rainPanel(report,{stream,sync,rain,importStatus},now,hours){
  const {end,stale,summary,rolling:totals}=report;
  const start=now-hours*H;
- const stampHours=live?'#stundenwerte':'/analyse?stunden='+hours+'#stundenwerte';
- const yesterday=new Date(summary.date+'T12:00:00Z');
- yesterday.setUTCDate(yesterday.getUTCDate()-1);
  const clock=t=>new Date(t).toLocaleTimeString('de-DE',{timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit'});
- const options=[24,48,72].map(h=>`<a href="/analyse?stunden=${h}#regen"${h===hours&&live?' aria-current="page"':''}>${h} Std.</a>`).join('');
  const other=[6,12,24,48,72].filter(h=>h!==hours).map(h=>
   `<div>${h} Std.<b>${amount(totals[h])}</b></div>`).join('');
  const peak=[...report.bins.values()].filter(b=>b.t>=start&&b.t+H<=now&&b.ms===H)
@@ -118,11 +108,11 @@ export function rainPanel(report,{stream,sync,rain,importStatus},now,hours,live)
  const fault=importStatus?.status==='error'||sync?.status==='error'||(sync&&now-sync.checked_at>900000)||
   (rain.length>0&&(rain.at(-1).status!=='ok'||now-rain.at(-1).slot>900000));
  return `<section id="regen">
-   <div class="spread"><h2>Regen am Haus</h2><div class="switch" role="group" aria-label="Zeitraum für Regen, Grafik und Stundenwerte">${options}</div></div>
+   <h2>Regen am Haus</h2>
    <div class="local-values">
-    ${metric('Heute',summary.today,live?'#stundenwerte':'/analyse#stundenwerte')}
-    ${metric('Gestern',summary.yesterday,'/analyse?tag='+yesterday.toISOString().slice(0,10)+'#verlauf')}
-    ${metric('Letzte '+hours+' Std.',totals[hours],stampHours)}
+    ${metric('Heute',summary.today)}
+    ${metric('Gestern',summary.yesterday)}
+    ${metric('Letzte '+hours+' Std.',totals[hours])}
    </div>
    <div class="status-row"><span class="gauge-status${stale||!end?' delayed':''}">${last}</span><a href="/rain-events#boden">Bodenfeuchte →</a></div>
    <div class="local-more">

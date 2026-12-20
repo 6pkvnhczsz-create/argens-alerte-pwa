@@ -107,7 +107,7 @@ test('old rain bookmarks and Analyse render one dashboard with totals, hourly ch
   };
   const blank=await local('100');
   assert.match(blank,/Keine Regenmessung vorhanden/);
-  assert.match(blank,/href="\/analyse\?stunden=24#regen" aria-current="page"/);
+  assert.match(blank,/href="\/analyse\?stunden=24#stundenwerte" aria-current="page"/);
   assert.doesNotMatch(blank,/NaN|undefined|class="event-summary"/);
   db.exec('CREATE TABLE local_rain_history(checked_at INTEGER, today_mm REAL,yesterday_mm REAL);CREATE TABLE local_rain_sync (id INTEGER,checked_at INTEGER,status TEXT);');
   const now=Date.now();
@@ -124,7 +124,8 @@ test('old rain bookmarks and Analyse render one dashboard with totals, hourly ch
     assert.equal(html.split('id="'+id+'"').length,2);
    }
    assert.doesNotMatch(html,/href="\/local-rain/);
-   assert.ok(html.includes('href="/analyse?stunden='+h+'#regen" aria-current="page"'));
+   for(const n of [24,48,72])assert.equal(html.split('href="/analyse?stunden='+n+'#').length,2);
+   assert.equal(html.split('class="switch"').length,2);
    assert.ok(html.includes('href="/analyse?stunden='+h+'#stundenwerte" aria-current="page"'));
    assert.equal(html.match(/scope="row"/g).length,h);
    assert.equal(html.match(/class="hot"/g).length,h);

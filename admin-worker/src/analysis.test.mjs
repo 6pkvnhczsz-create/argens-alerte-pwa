@@ -140,7 +140,7 @@ test('home reports and historical analogues stay separate from the model and no 
  for(const r of stations(11,Date.parse('2026-12-20T07:00:00Z')))
   sql.prepare('INSERT INTO forecast_shadow_rain VALUES(?,?,?,?)').run(r.station_id,r.hour_utc,r.rain_mm*2,iso(now-M));
  const html=await (await analysisPage(db,now)).text();
- assert.match(html,/11 mm · Lücken/);
+ assert.match(html,/11 mm<\/b><small class="incomplete">Datenlücke/);
  assert.match(html,/veraltet/);
  assert.doesNotMatch(html,/66,5 %/);
  assert.match(html,/Regionalregen berücksichtigt/);

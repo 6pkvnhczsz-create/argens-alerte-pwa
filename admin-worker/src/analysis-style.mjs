@@ -15,8 +15,10 @@ header small{margin:0}
 .switch{display:flex;align-items:center;gap:3px}
 nav{position:sticky;top:0;z-index:10;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--nav-gap);padding-block:var(--nav-gap);margin-bottom:6px;background:var(--page)}
 nav a{display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.2;padding:1px 6px;border-radius:10px;background:white;border:1px solid #c9dde3;min-height:var(--nav-row);overflow-wrap:anywhere}
-nav a:first-child{background:#1b639a;color:#fff;border-color:#1b639a}
-nav a:nth-child(2){background:#056962;color:#fff;border-color:#056962}
+body:has(#stundenwerte:target,#stunden:target) nav a[href="#stundenwerte"],
+body:has(#regen-und-pegel:target) nav a[href="#regen-und-pegel"],
+body:has(#verlauf:target,#grafik:target) nav a[href="#verlauf"],
+body:has(#archiv:target) nav a[href="#archiv"]{background:var(--teal);color:white;border-color:var(--teal)}
 nav a:hover,.today:hover{box-shadow:0 2px 6px #14385321}
 section{padding:var(--pad);border:1px solid var(--line);border-radius:17px;background:#fff;margin-bottom:15px;scroll-margin-top:10px}
 .lead{border-top:4px solid #087770}
@@ -84,21 +86,18 @@ button{color:white;background:var(--teal);border-color:var(--teal);font-weight:6
 .dayrow span:last-child{font-size:1.32rem;text-align:right;color:var(--teal)}
 .titles,.titles:hover{background:#eef4f7;color:#466071;font-size:.85rem;font-weight:650;border-radius:9px 9px 0 0;margin-top:14px}
 .paging{margin:14px 0 8px;font-size:.91rem}
-.sources{grid-template-columns:repeat(3,minmax(0,1fr))}.sources b{font-size:1.1rem;margin-top:4px}
+.sources{grid-template-columns:repeat(2,minmax(0,1fr))}.sources b{font-size:1.1rem;margin-top:4px}
 .links{justify-content:flex-start;margin-top:12px}.line{flex-wrap:nowrap}.line strong{white-space:nowrap}
 .background p,.background details{font-size:.94rem}footer{margin:12px 0 22px}
-#stundenwerte:target,#regen-und-pegel:target{border-color:#86b6d5}
+section:target{border-color:#86b6d5}
 #stundenwerte:focus,#regen-und-pegel:focus{outline:2px solid #86b6d5;outline-offset:1px}
-.hoursnote,.plotlinks,.hourday div{display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap}
 .hoursnote{margin:12px 0 8px;color:var(--soft);font-size:.89rem}
-.plotlinks{margin-top:16px}.plotlinks a{flex:auto;text-align:center;border-radius:9px;text-decoration:none;padding:11px 5px;background:#e8f6f4}
-.plotlinks a:first-child{color:#175884;background:#edf5fc}
 .hourlist{max-height:min(65vh,490px);overflow:auto;border-radius:10px;border:1px solid var(--line);background:white}
 .hourlist table{border-collapse:separate;border-spacing:0}
 .hourlist th,.hourlist td{padding:10px 12px;white-space:nowrap;line-height:1.35}
 .hourlist thead th{position:sticky;top:0;background:#f0f5f8;color:#375669;font-size:.88rem}
 .hourlist tbody th{font-weight:500}.hourlist .hourday th{background:#e7f2f2;color:#095951;font-weight:700}
-.hourday div{font-size:.9rem}.hourlist small{margin-top:2px}.rainy td:nth-child(2){color:var(--blue);font-weight:750;background:#f3f8ff}
+.hourday th{font-size:.9rem}.hourlist small{margin-top:2px}.rainy td:nth-child(2){color:var(--blue);font-weight:750;background:#f3f8ff}
 .hourlist tbody td:nth-child(3){color:#055f59;font-weight:600}
 .hourlist tr>:nth-child(4){width:1%;color:var(--soft)}
 .change{color:var(--soft);white-space:nowrap;font-weight:750}.change.up{color:#bd242b}.change.down{color:#08723c}
@@ -129,7 +128,7 @@ button{color:white;background:var(--teal);border-color:var(--teal);font-weight:6
 }
 @media(max-width:590px){
  .hourlist th,.hourlist td{padding:10px 4px;font-size:.83rem}.hourlist thead th,.hourday div{font-size:.82rem}
- .plotlinks{font-size:.85rem;gap:6px}.scores{gap:7px}.scores>div{padding:11px 9px;font-size:.85rem}
+ .scores{gap:7px}.scores>div{padding:11px 9px;font-size:.85rem}
  .scores b{font-size:1.01rem}.scores small{font-size:.79rem}
 }
 @media(max-width:440px){
@@ -143,7 +142,7 @@ button{color:white;background:var(--teal);border-color:var(--teal);font-weight:6
 @media(max-width:365px){
  .hourlist th,.hourlist td{font-size:.77rem;padding-inline:2px;letter-spacing:-.02em}
  .hourlist thead th{font-size:.74rem}
- .plotlinks a{flex-basis:100%}.scores{grid-template-columns:1fr}
+ .scores{grid-template-columns:1fr}
 
  body{padding:7px;--pad:11px}header small{font-size:.72rem}.dayrow b{font-size:.8rem}.dayrow small{font-size:.7rem}.axis,.guide span{font-size:.68rem}
  .readout label{min-width:29px;font-size:1.15rem}.readout div span{font-size:.75rem;margin-inline:3px}.switch a{font-size:.76rem}.timeline span{font-size:.83rem}

@@ -4,7 +4,7 @@ import {horizons} from '../../river-outlook-model.mjs';
 import {historyView,selectedHours} from './analysis-history.mjs';
 import {rainPanel,rainDiagnostics,localRainStyle} from './local-rain-page.mjs';
 import {rainTeaser} from './rain-event-page.mjs';
-import {historyGraphic,dayArchive,hourTable} from './analysis-graphics.mjs';
+import {historyGraphic,reactionSection,dayArchive,hourTable} from './analysis-graphics.mjs';
 import {analysisStyle} from './analysis-style.mjs';
 import {regionalCases,regionalMatch} from '../../rain-regional-history.mjs';
 import {rainReport} from '../../rain-report.mjs';
@@ -21,7 +21,7 @@ const day=t=>finite(t)?dateFmt.format(t):'–';
 const date=t=>finite(t)?day(t)+' · '+time(t)+' Uhr':'–';
 const num=(n,s='')=>finite(n)?numFmt.format(n)+s:'–';
 const level=mm=>finite(mm)?metres.format(mm/1000)+' m':'–';
-const rainText=v=>finite(v?.mm)?num(v.mm,' mm')+(v.partial?' · Lücken':''):'keine Messung';
+
 const escape=s=>String(s).replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]));
 function delay(ms){
  if(!finite(ms))return 'offen';
@@ -74,21 +74,17 @@ function conditions(o,report,soil,now){
   const status=s.offline?'offline':now-s.checked_at>H?'veraltet':finite(s.pct)?num(s.pct,' %'):finite(s.raw)?'Rohwert '+num(s.raw):'kein Wert';
   return `<b>${status}</b><small>Sonde ${Number(s.sensor)} · ${date(s.checked_at)}</small>`;
  }).join('');
- const local=report?.rolling?.[24];
  const day=o.rain;
  const regional=day?regionalMatch(day,day.end-24*H):null;
  const past=regional&&regionalCases.find(c=>c.end===regional.end);
  const lag=past?.hour?delay(past.peakAt-past.hourAt):null;
  const observe=finite(o.rate)&&Math.abs(o.rate)<16&&((report&&!report.stale&&report.rolling[6]?.mm>=5)||day?.mm>=20);
- return `<details><summary>Regen, Bodenfeuchte und regionale Vergleiche</summary>
+ return `<details><summary>Regionaler Regen und Bodenfeuchte</summary>
   <div class="sources">
-   <div><a href="#regen">Regen am Haus</a>
-    <b>${rainText(local)}</b><small>24 Std.${report?.end?' bis '+date(report.end):''}${report?.stale&&report.end?' · veraltet':''}</small>
-    ${report?.end?`<small>Letzte 6 Std. · ${rainText(report.rolling[6])}</small>`:''}</div>
-   <div><a href="/rain-events#historie">Einzugsgebiet</a>
+   <div><a href="/rain-events#historie">Einzugsgebiet · ${regionalCases.length} regionale Fälle</a>
     <b>${day?num(day.mm,' mm'):'Zu wenig Daten'}</b>
     <small>${day?'24 Std. bis '+date(day.end)+' · Median aus '+day.count+' Stationen':'Mindestens 8 vollständige Stationen nötig'}</small></div>
-   <div><a href="/rain-events#boden">Bodenfeuchte</a>
+   <div><strong>Bodenfeuchte</strong>
     ${probes||'<b>Kein Messwert</b><small>Warte auf die erste Sensormeldung</small>'}
     ${soil?.sync?.status==='error'?'<small>Abgleich fehlgeschlagen</small>':''}</div>
   </div>
@@ -96,7 +92,6 @@ function conditions(o,report,soil,now){
   ${past?`<p>Am <a href="/rain-events#region-${new Date(regional.end).toISOString().slice(0,10)}">${dateFmt.format(regional.end)}</a> regnete es regional ähnlich viel. Auf ${regional.count} gemeinsamen Stationen lag der Median damals bei ${num(regional.prior,' mm')}, jetzt bei ${num(regional.current,' mm')}.</p>
    <small>Damals lag der höchste Messwert bei ${level(past.peak)}. ${lag?'Er wurde im Vergleich zur stärksten regionalen Regenstunde '+lag+' erfasst. ':''}Dieser einzelne Vergleich erlaubt keine Aussage zum heutigen Höchststand.</small>`:''}
   <small>Regen und Bodenfeuchte am Haus helfen beim Vergleich der Ereignisse. Für eine eigene Pegelprognose daraus fehlen noch genügend gemeinsame Messreihen.</small>
- <div class="links"><a href="/rain-events#historie">${regionalCases.length} regionale Fälle</a><a href="/rain-events">Regenereignisse im Detail</a></div>
  </details>`;
 }
 
@@ -151,24 +146,21 @@ export async function analysisPage(db,now=Date.now(),params=new URLSearchParams(
  let stats=null;
  try{stats=await verifyOutlook(db,now);}catch{/* first run without an outlook archive */}
  const live=v?.mode==='recent';
- const rain=rainPanel(local,diagnostics.value??{stream:[],rain:[]},now,hours,live);
+ const rain=rainPanel(local,diagnostics.value??{stream:[],rain:[]},now,hours);
  const fallback=!v?await rainTeaser(db,now):'';
  const refresh=live&&hours!==24?'/analyse?stunden='+hours:'/analyse';
  const html=`<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="refresh" content="300"><title>Analyse! · Argens</title><style>${analysisStyle}${localRainStyle}</style></head>
   <body><header>
-   <div class="spread"><a class="back" href="/">‹ Admin</a><a href="${refresh}">Aktualisieren ↻</a></div>
+   <div class="spread"><a class="back" href="/">‹ Admin</a><a href="${refresh}">${v&&!live?'Zum aktuellen Stand':'Aktualisieren ↻'}</a></div>
    <div class="spread"><h1>Analyse!</h1><small>Roquebrune · ${date(now)}</small></div>
   </header>
-  <nav aria-label="Analyse"><a href="#stundenwerte">Stundenwerte</a><a href="#regen-und-pegel">Regen und Pegel</a><a href="#verlauf">Grafik</a><a href="#archiv">Tagesarchiv</a></nav>
-  <main>${outlook(o,now)}${rain}${historyGraphic(v,o,fallback)}${hourTable(v)}${dayArchive(v)}${forecastSummary(stats,o)}
+  <nav aria-label="Analyse"><a href="#stundenwerte">Stundenwerte</a><a href="#regen-und-pegel">Auswertung</a><a href="#verlauf">Grafik</a><a href="#archiv">Tagesarchiv</a></nav>
+  <main>${outlook(o,now)}${rain}${historyGraphic(v,o)}${reactionSection(v,fallback)}${hourTable(v)}${dayArchive(v)}${forecastSummary(stats,o)}
   <section class="background"><h2>Mehr zur Analyse</h2>
    ${conditions(o,local,soil.value,now)}
-   <details><summary>Frühere Regenereignisse ansehen</summary>
-   <div class="links">${(v?.fixed??[]).map(e=>`<a href="/analyse?fall=${e.number}#verlauf">${day(e.start)} · ${num(e.original.rain,' mm')}</a>`).join('')}<a href="/rain-events#referenzen">Alle Vergleiche</a></div>
-   <small>Die ersten beiden Aufzeichnungen enthalten Messlücken.</small></details>
   </section></main>
-  <footer>${live?'Aktualisierung alle fünf Minuten':'Archivansicht · <a href="/analyse">Zum aktuellen Stand</a>'} · Die Testprognose löst keine Warnungen aus.</footer></body></html>`;
+  <footer>${live?'Aktualisierung alle fünf Minuten':'Archivansicht'} · Die Testprognose löst keine Warnungen aus.</footer></body></html>`;
  return new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store',
   'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'}});
