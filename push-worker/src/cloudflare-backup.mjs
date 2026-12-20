@@ -6,14 +6,28 @@ export const BACKUP_CRON='2,7,12,17,22,27,32,37,42,47,52,57 * * * *';
 const DAY=86400000;
 
 async function readStation(code,fetchImpl,clock){
- const response=await fetchImpl('https://www.vigicrues.gouv.fr/services/observations.json?CdStationHydro='+encodeURIComponent(code),{
-  headers:{Accept:'application/json','User-Agent':'RiviereAlerteBackup/1.0 (+https://riviere-alerte.fr)'},
-  signal:AbortSignal.timeout(12000),cf:{cacheTtl:0},redirect:'manual'
- });
+ let url=new URL('https://www.vigicrues.gouv.fr/services/observations.json');
+ url.searchParams.set('CdStationHydro',code);
+ const signal=AbortSignal.timeout(12000);
+ let response;
+ for(let hops=0;hops<=3;hops++){
+  response=await fetchImpl(url.href,{
+   headers:{Accept:'application/json','User-Agent':'RiviereAlerteBackup/1.0 (+https://riviere-alerte.fr)'},
+   signal,cf:{cacheTtl:0},redirect:'manual'
+  });
+  if(![301,302,303,307,308].includes(response.status))break;
+  const location=response.headers.get('Location');
+  await response.body?.cancel();
+  if(!location||hops===3)throw Error('redirect_limit');
+  url=new URL(location,url);
+  if(!['https://www.vigicrues.gouv.fr','https://vigicrues.gouv.fr'].includes(url.origin)||
+     url.username||url.password)throw Error('external_redirect');
+ }
  if(!response.ok){
   if(response.body)await response.body.cancel().catch(()=>{});
   throw Error('http_'+response.status);
  }
+ if(response.headers.get('Content-Type')?.includes('text/html')){await response.body?.cancel();throw Error('html')}
  const payload=await response.json();
  const series=Array.isArray(payload?.Serie)?payload.Serie.find(s=>s?.CdStationHydro===code):payload?.Serie;
  if(series?.CdStationHydro!==code||series.GrdSerie!=='H'||!Array.isArray(series.ObssHydro))throw Error('invalid_series');
@@ -64,7 +78,7 @@ export async function refreshVigicruesBackups(db,scheduled,{fetchImpl=fetch,cloc
     results[result]++;
    }catch(error){
     const reason=String(error?.message);
-    result=/^(http_\d{3}|invalid_series|insufficient_data|stale)$/.test(reason)?reason:
+    result=/^(http_\d{3}|invalid_series|insufficient_data|stale|redirect_limit|external_redirect|html)$/.test(reason)?reason:
       error?.name==='TimeoutError'?'timeout':error?.name==='SyntaxError'?'invalid_json':phase==='store'?'storage_error':
       error?.name==='TypeError'?'request_error':'network_error';
     results.failed++;

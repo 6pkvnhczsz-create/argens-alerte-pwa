@@ -26,7 +26,7 @@ function fixture(){
   const Serie={CdStationHydro:code,GrdSerie:'H',ObssHydro:[
    {DtObsHydro:now-7*minute,ResObsHydro:1.829},{DtObsHydro:now-2*minute,ResObsHydro:1.805},
    {DtObsHydro:now-5*86400000,ResObsHydro:1.6}]};
-  if(code===home&&override)return override(Serie);
+  if(code===home&&override)return override(Serie,parsed);
   return Response.json({Serie});
  }});
  return {sql,db,seen,refresh};
@@ -81,4 +81,23 @@ test('a newer observation is never replaced by an older scheduled one',async()=>
  assert.equal((await refresh(now+minute)).ignored,1);
  const latest=await storedVigicruesObservations(db,home,{now:now+minute});
  assert.equal(latest.points[0].mm,1850);assert.equal(latest.transport,'github-actions');
+});
+
+test('only follows secure Vigicrues redirects and checks the resulting station',async()=>{
+ const {refresh,db}=fixture();
+ const redirect=location=>new Response(null,{status:302,headers:{Location:location}});
+ await refresh(now,(Serie,url)=>url.pathname==='/services/observations.json'?
+   redirect('/series?'+url.searchParams):Response.json({Serie}));
+ assert.equal((await backupDeliveryStatus(db,home,{now})).cloudflare.result,'stored');
+ for(const [i,[url,expected]] of [
+  ['https://vigicrues.gouv.fr.example.org/','external_redirect'],
+  ['http://www.vigicrues.gouv.fr/','external_redirect'],
+  ['/loop?CdStationHydro='+home,'redirect_limit']
+ ].entries()){
+  const time=now+(i+1)*5*minute;
+  await refresh(time,()=>redirect(url));
+  const status=await backupDeliveryStatus(db,home,{now:time});
+  assert.equal(status.cloudflare.result,expected);
+  assert.equal(Date.parse(status.receivedAt),now);
+ }
 });
