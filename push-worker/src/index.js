@@ -1,3 +1,4 @@
+import {archiveSoil} from "./soil-archive.mjs";
 import {archiveLocalRain} from "./local-rain.mjs";
 // Argens Alerte — independent Cloudflare Worker backend
 // Requires DB D1 binding, VAPID_PRIVATE_KEY secret, VAPID_PUBLIC_KEY and VAPID_SUBJECT vars.
@@ -1435,6 +1436,7 @@ export default {
   // Reuse this existing 5-minute cron, WITHOUT creating another trigger.
   // Any garden failure is caught inside the bridge and cannot block flood checks.
   ctx.waitUntil(runGardenBridge(env));
+  ctx.waitUntil(archiveSoil(env).catch(e=>console.error('Soil archive unavailable',e?.name)));
   ctx.waitUntil(archiveLocalRain(env).catch(e=>console.error('Local rain archive failed',String(e))));
 
 }
