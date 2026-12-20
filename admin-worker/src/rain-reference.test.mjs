@@ -91,3 +91,45 @@ test('protected event page exposes status and records without changing warning e
  assert.match(await local.text(),/rain-events#boden/);
  db.close();
 });
+
+test('local rain keeps the primary links, selected hours, archive and measurement details together',async()=>{
+ const {db,DB}=setup();
+ try{
+  const path='https://unit.invalid/local-rain',env={DB,PUSH_SERVICE:{}};
+  const headers={'Cf-Access-Jwt-Assertion':'unit-test'};
+  assert.equal((await admin.fetch(new Request(path),env,{})).status,403);
+  const local=async h=>{
+   const res=await admin.fetch(new Request(path+'?hours='+h,{headers}),env,{});
+   assert.equal(res.status,200);
+   assert.equal(res.headers.get('Cache-Control'),'no-store');
+   return res.text();
+  };
+  const blank=await local('100');
+  assert.match(blank,/Keine Regenmessung vorhanden/);
+  assert.match(blank,/href="\/local-rain\?hours=24" aria-current="page"/);
+  assert.doesNotMatch(blank,/NaN|undefined|class="event-summary"/);
+  db.exec('CREATE TABLE local_rain_history(checked_at INTEGER, today_mm REAL,yesterday_mm REAL);CREATE TABLE local_rain_sync (id INTEGER,checked_at INTEGER,status TEXT);');
+  const now=Date.now();
+  db.prepare("INSERT INTO local_rain_sync VALUES (1,?,'ok')").run(now);
+  for(const [min,mm] of [[10,2],[5,4],[0,6]])db.prepare('INSERT INTO local_rain_history VALUES (?,?,?)').run(now-min*60000,mm,0);
+  for(const h of [24,48,72]){
+   const html=await local(h);
+   const header=html.split('<header>')[1].split('</header>')[0];
+   for(const link of ['/analyse','/rain-events','/forecast-models','/rain-events#boden',
+    h===24?'/analyse#stundenwerte':'/analyse?stunden='+h+'#stundenwerte']){
+    assert.ok(header.includes('href="'+link+'"'));
+   }
+   assert.equal(html.match(/aria-current="page"/g).length,1);
+   assert.ok(html.includes('href="/local-rain?hours='+h+'" aria-current="page"'));
+   assert.ok(html.includes('Letzte '+h+' Std.'));
+   assert.ok(html.indexOf('class="local-values"')<html.indexOf('<summary>Messprotokoll'));
+   assert.match(html,/<details><summary>Messprotokoll<\/summary>/);
+   for(const text of ['Heute','Gestern','Datenlücke','Direktmessungen','5-Minuten-Abfrage','Historischer Import','id="stunden"','id="archiv"'])assert.ok(html.includes(text),text);
+  }
+  db.exec("UPDATE local_rain_sync SET status='error';UPDATE local_rain_history SET checked_at=checked_at-3600000");
+  const old=await local(24);
+  assert.match(old,/Letzte Messung veraltet/);
+  assert.match(old,/<details open><summary>Messprotokoll<\/summary>/);
+  assert.match(old,/Abgleich fehlgeschlagen/);
+ }finally{db.close();}
+});

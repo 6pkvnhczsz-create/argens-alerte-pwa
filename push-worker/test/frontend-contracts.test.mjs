@@ -124,6 +124,7 @@ test('all named backend imports resolve to existing exported symbols', () => {
   'push-worker/src/observation-freshness.mjs',
   'admin-worker/src/rain-events.mjs',
   'admin-worker/src/rain-event-page.mjs',
+  'admin-worker/src/local-rain-page.mjs',
   'admin-worker/src/rain-display.mjs',
   'admin-worker/src/forecast-shadow-i18n.js',
   'push-worker/src/index.js',

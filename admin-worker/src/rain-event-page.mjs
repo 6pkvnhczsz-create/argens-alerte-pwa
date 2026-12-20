@@ -435,8 +435,17 @@ export async function rainTeaser(db,now){
   const latest=distinctEpisodes(result.results.map(r=>JSON.parse(r.payload))).find(e=>reasonsFor(e).length);
   if(!latest)return '';
   const t=riverTiming(latest);
-  const timing=t?`<p>Ab Ende des stärksten gemessenen Regens um ${clock(t.period.end)} Uhr<br>Erster Wert ab +${criteria.rise} cm · <b>${delayText(t,'rise')}</b><br>${t.pending?'Bisheriger Höchstwert':'Höchstwert'} · <b>${delayText(t,'peak')}</b></p>`:'';
-  return `<section style="background:#eff8f8"><strong>Letztes relevantes Regenereignis</strong><p>${interval(latest)}<br>${num(latest.rain.mm,' mm')} · ${finite(latest.delta)?'Pegel '+plus(latest.delta):'Anstieg offen'}</p>${timing}${quality(latest)}${latest.comparison?.best?'<p>'+similarInsight(latest.comparison)+'</p>':''}<a href="/rain-events">Auswertung öffnen →</a></section>`;
+  const timing=t?`<p class="event-end">Stärkster gemessener Regen bis <strong>${clock(t.period.end)} Uhr</strong></p>
+  <div class="event-delay">
+   <div><span>Erster Wert ab +${criteria.rise} cm</span><b>${delayText(t,'rise')}</b></div>
+   <div><span>${t.pending?'Bisheriger Höchstwert':'Höchstwert'}</span><b>${delayText(t,'peak')}</b></div>
+  </div>`:'';
+  return `<section class="event-summary">
+   <div class="spread"><h2>Letztes relevantes Regenereignis</h2><a class="open-event" href="/rain-events">Auswertung öffnen →</a></div>
+   <p class="event-date">${interval(latest)}</p>
+   <div class="event-facts"><b>${num(latest.rain.mm,' mm')} Regen</b><b>${finite(latest.delta)?'Pegel '+plus(latest.delta):'Anstieg offen'}</b></div>
+   ${timing}${quality(latest)}${latest.comparison?.best?'<p>'+similarInsight(latest.comparison)+'</p>':''}
+  </section>`;
  }catch{return '';}
 }
 export function renderEvents(events,offline,soil,now=Date.now(),archive={}){
