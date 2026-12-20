@@ -1,3 +1,4 @@
+import {posix} from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
@@ -104,6 +105,13 @@ test('Cloudflare Access admin page is German and its embedded JavaScript parses'
 
 test('all named backend imports resolve to existing exported symbols', () => {
  const modules = [
+  'rain-report.mjs',
+  'push-worker/src/local-rain.mjs',
+  'push-worker/src/garden-bridge.mjs',
+  'push-worker/src/observation-freshness.mjs',
+  'admin-worker/src/rain-events.mjs',
+  'admin-worker/src/rain-display.mjs',
+  'admin-worker/src/forecast-shadow-i18n.js',
   'push-worker/src/index.js',
   'push-worker/src/water-sources.mjs',
   'push-worker/src/vigicrues-snapshot.mjs',
@@ -137,7 +145,7 @@ test('all named backend imports resolve to existing exported symbols', () => {
  let count = 0;
  for (const [from, source] of Object.entries(sources)) {
   for (const match of source.matchAll(/import\s*{([^}]+)}\s*from\s*['"](\.[^'"]+)['"]/g)) {
-   const to = from.slice(0, from.lastIndexOf('/') + 1) + match[2].slice(2);
+   const to = posix.join(posix.dirname(from),match[2]);
    assert.ok(Object.hasOwn(sources, to), 'Missing backend module: ' + to);
    for (const part of match[1].split(',')) {
     const symbol = part.trim().split(/\s+as\s+/)[0];

@@ -81,7 +81,8 @@ export async function refresh(db,stations,now=Date.now()){
  const history=await rows('local_rain_history','checked_at>=?',since);
  const river=await rows('river_forecast_archive',"station=? AND model_version='station-v1' AND observed_at>=? ORDER BY observed_at",'Y531201001',since);
  const regional=(await rows('forecast_shadow_rain','hour_utc>=?',new Date(since).toISOString())).map(r=>({...r,t:Date.parse(r.hour_utc)}));
- const report=rainReport(history,live,now);
+ const stream=await rows('local_rain_stream','checked_at>=? AND today_mm IS NOT NULL',since);
+ const report=rainReport(history,live,now,stream);
  const events=analyse(report,river,regional,stations,now);
  const old=(await db.prepare('SELECT payload FROM garden_river_events ORDER BY start_ms DESC').all()).results.map(r=>JSON.parse(r.payload));
  const byId=new Map(old.map(e=>[e.id,e]));
