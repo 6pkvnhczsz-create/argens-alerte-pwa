@@ -5,6 +5,18 @@ import {activeBackupStationCodes, MANDATORY_BACKUP_STATIONS, ingestSnapshot} fro
 export const BACKUP_CRON='2,7,12,17,22,27,32,37,42,47,52,57 * * * *';
 const DAY=86400000;
 
+// The signed publisher can still rescue a missing station. It should not fetch
+// or overwrite healthy local deliveries when a GitHub schedule finally fires.
+export async function reserveBackupStations(db,{now=Date.now()}={}){
+ const listing=await activeBackupStationCodes(db,{now});
+ const rows=await db.prepare(`SELECT station_code FROM vigicrues_backup_snapshots
+   WHERE run_id LIKE 'cf:%' AND received_ms BETWEEN ? AND ? AND latest_ms BETWEEN ? AND ?`)
+   .bind(now-10*60000,now,now-60*60000,now).all();
+ const covered=new Set((rows.results||[]).map(r=>r.station_code));
+ return {...listing,stations:listing.stations.filter(code=>!covered.has(code)),
+  deferred:[...listing.deferred,...listing.stations.filter(code=>covered.has(code))]};
+}
+
 async function readStation(code,fetchImpl,clock){
  let url=new URL('https://www.vigicrues.gouv.fr/services/observations.json');
  url.searchParams.set('CdStationHydro',code);
@@ -63,9 +75,14 @@ export async function refreshVigicruesBackups(db,scheduled,{fetchImpl=fetch,cloc
   // A cooldown on the external publisher does not reflect Cloudflare connectivity.
   for(const s of [...stations,...deferred])codes.add(s);
  }catch(e){console.error('Backup station discovery failed, retaining permanent stations',e.name)}
- const diagnostic=await db.prepare(`CREATE TABLE IF NOT EXISTS vigicrues_cron_status(
-  station_code TEXT PRIMARY KEY,scheduled_ms INTEGER NOT NULL,checked_ms INTEGER NOT NULL,
-  result TEXT NOT NULL,success_ms INTEGER,previous_ms INTEGER)`).run().then(()=>true,()=>false);
+ let diagnostic=false;
+ try{
+  await db.prepare(`CREATE TABLE IF NOT EXISTS vigicrues_cron_status(
+   station_code TEXT PRIMARY KEY,scheduled_ms INTEGER NOT NULL,checked_ms INTEGER NOT NULL,
+   result TEXT NOT NULL,success_ms INTEGER,previous_ms INTEGER)`).run();
+  diagnostic=true;
+  await db.prepare('DELETE FROM vigicrues_cron_status WHERE checked_ms<?').bind(clock()-30*DAY).run();
+ }catch(e){console.warn('Backup diagnostics maintenance failed',e.name)}
  const queue=codes.values(),results={stations:codes.size,stored:0,failed:0,ignored:0};
  async function poll(){
   for(const code of queue){

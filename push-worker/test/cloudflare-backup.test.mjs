@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {BACKUP_CRON,refreshVigicruesBackups} from '../src/cloudflare-backup.mjs';
+import {BACKUP_CRON,refreshVigicruesBackups,reserveBackupStations} from '../src/cloudflare-backup.mjs';
 import {HOME_STATION as home,MANDATORY_BACKUP_STATIONS as fixed,storedVigicruesObservations,backupDeliveryStatus,ingestSnapshot} from '../src/vigicrues-snapshot.mjs';
 const minute=60000,now=Date.UTC(2026,11,20,20,2),extra='A123456789';
 function fixture(){
@@ -100,4 +100,17 @@ test('only follows secure Vigicrues redirects and checks the resulting station',
   assert.equal(status.cloudflare.result,expected);
   assert.equal(Date.parse(status.receivedAt),now);
  }
+});
+
+test('external publisher only fills missing or delayed backups, without changing Cloudflare polling',async()=>{
+ const {refresh,db}=fixture();
+ const listing=at=>reserveBackupStations(db,{now:at});
+ assert.equal((await listing(now)).stations.length,7);
+ await refresh(now,()=>new Response(null,{status:503}));
+ assert.deepEqual((await listing(now+minute)).stations,[home]);
+ await refresh(now+5*minute);
+ assert.deepEqual((await listing(now+6*minute)).stations,[]);
+ assert.equal((await listing(now+16*minute)).stations.length,7);
+ await refresh(now+60*minute);
+ assert.equal((await listing(now+61*minute)).stations.length,7);
 });

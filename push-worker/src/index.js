@@ -8,7 +8,7 @@ import {archiveLocalRain} from "./local-rain.mjs";
 
 // Private Worker-to-Worker RPC; not exposed as a public HTTP route.
 import { WorkerEntrypoint } from 'cloudflare:workers';
-import { BACKUP_CRON, refreshVigicruesBackups } from './cloudflare-backup.mjs';
+import { BACKUP_CRON, refreshVigicruesBackups, reserveBackupStations } from './cloudflare-backup.mjs';
 import { runGardenBridge } from './garden-bridge.mjs';
 import { getHydroObservations, readVigicruesObservations, validHydroStation } from './water-sources.mjs';
 import { verifyGitHubActionToken, ingestSnapshot, storedVigicruesObservations, activeBackupStationCodes, markVigicruesUnavailable, backupDeliveryStatus, SNAPSHOT_MAX_BODY } from './vigicrues-snapshot.mjs';
@@ -811,14 +811,14 @@ export default {
    try{const raw=await request.text();if(raw.length>2500)return json(request,{error:'Too large'},413);const {endpoint}=JSON.parse(raw);if(typeof endpoint!=='string'||endpoint.length>2048)return json(request,{error:'Invalid endpoint'},400);const row=await env.DB.prepare('SELECT s.endpoint FROM push_subscriptions s JOIN push_user_devices d ON d.endpoint=s.endpoint WHERE s.endpoint=? AND d.user_id=?').bind(endpoint,user.id).first();return json(request,{active:!!row})}catch{return json(request,{active:false})}
   }
 
-  // Station discovery is read-only but requires a signed GitHub OIDC identity.
+  // Signed reserve publisher only. The native timer reads the complete list from D1.
   // Registration and station changes are picked up at the next scheduled run.
   if(url.pathname==='/api/vigicrues-stations'&&request.method==='GET'){
    const auth=request.headers.get('Authorization')||'';
    if(!auth.startsWith('Bearer '))return json(request,{error:'GitHub identity required'},401);
    try{
     await verifyGitHubActionToken(auth.slice(7));
-    const listing=await activeBackupStationCodes(env.DB);
+    const listing=await reserveBackupStations(env.DB);
     return json(request,{ok:true,stations:listing.stations,deferred:listing.deferred,activeCount:listing.activeCount});
    }catch(error){
     console.error('Signed Vigicrues station discovery failed',String(error?.message||error));
