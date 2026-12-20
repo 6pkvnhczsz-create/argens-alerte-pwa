@@ -1,0 +1,150 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {localBounds,historyView,gaugeStats} from './analysis-history.mjs';
+import {dayArchive,historyGraphic} from './analysis-graphics.mjs';
+import {analysisPage} from './analysis.mjs';
+
+const H=3600000,M=60000,DAY=24*H;
+const now=Date.parse('2026-12-20T10:25:00Z'),midnight=Date.parse('2026-12-19T23:00:00Z');
+const params=q=>new URLSearchParams(q);
+function fixture(){
+ const sql=new DatabaseSync(':memory:');
+ sql.exec(`CREATE TABLE river_forecast_archive(station TEXT,model_version TEXT,observed_at INTEGER,level_mm INTEGER,
+  archived_at INTEGER,PRIMARY KEY(station,observed_at,model_version));
+  CREATE TABLE local_rain_history(checked_at INTEGER PRIMARY KEY,today_mm REAL,yesterday_mm REAL);
+  CREATE TABLE local_rain_archive(checked_at INTEGER,today_mm REAL,yesterday_mm REAL,status TEXT);
+  CREATE TABLE local_rain_stream(seq INTEGER PRIMARY KEY,checked_at INTEGER,today_mm REAL,yesterday_mm REAL);
+  CREATE TABLE garden_river_events(id TEXT PRIMARY KEY,start_ms INTEGER,updated_ms INTEGER,payload TEXT);`);
+ const db={prepare(q){
+  const stmt=sql.prepare(q);let values=[];
+  return {bind(...v){values=v;return this;},all(){return {results:stmt.all(...values)};},
+   first(){return stmt.get(...values);},run(){return stmt.run(...values);}};
+ }};
+ const river=(t,v,model='station-v1',id='Y531201001')=>sql.prepare('INSERT INTO river_forecast_archive VALUES(?,?,?,?,?)').run(id,model,t,v,t);
+ const rain=(t,n,y=0)=>sql.prepare('INSERT INTO local_rain_history VALUES(?,?,?)').run(t,n,y);
+ const view=(q='')=>historyView(db,now,params(q));
+ return {db,sql,river,rain,view};
+}
+
+test('Paris calendar days use the actual 23 or 25 hours and distinguish repeated hours',async()=>{
+ const {river,view}=fixture();
+ for(const [date,length] of [['2026-03-29',23],['2026-10-25',25],['2026-12-19',24]]){
+  const {start,end}=localBounds(date);
+  assert.equal((end-start)/H,length);
+  river(start,1400);river(end-5*M,1410);river(end,2000);
+  const v=await view('tag='+date);
+  assert.equal(v.mode,'day');assert.equal(v.hourly.length,length);
+  assert.equal(v.picked.gauge.high,1410);
+  assert.equal(v.picked.gauge.count,2);
+  if(length===25){
+   assert.equal(new Set(v.hourly.map(h=>h.t)).size,25);
+   const html=historyGraphic(v);
+   assert.match(html,/02:00 (MESZ|GMT\+2)/);
+   assert.match(html,/02:00 (MEZ|GMT\+1)/);
+  }
+ }
+ assert.throws(()=>localBounds('2026-02-29'));
+});
+
+test('one local total despite duplicate sources and a 07:00 reset, station-v2 and other stations are excluded',async()=>{
+ const {rain,river,sql,view}=fixture(),start=midnight-DAY;
+ for(let h=0;h<=24;h++){
+  const t=start+h*H;
+  rain(t,h<7?2:h>=17?4:0,h<7?0:3);
+  if(h<24)river(t,1700+h);
+ }
+ river(start+H,9900,'station-v2');
+ river(start+2*H,7800,'station-v1','Y511201001');
+ river(midnight,3100);
+ sql.prepare("INSERT INTO local_rain_archive VALUES(?,?,?,'ok')").run(start+17*H,4,3);
+ sql.prepare('INSERT INTO local_rain_stream VALUES(1,?,?,?)').run(start+17*H,4,3);
+ const v=await view('tag=2026-12-19');
+ assert.equal(v.picked.rain.mm,5);
+ assert.equal(v.picked.rain.partial,false);
+ assert.equal(v.picked.gauge.low,1700);assert.equal(v.picked.gauge.high,1723);
+ assert.equal(v.picked.gauge.peakAt,midnight-H);
+ assert.equal(v.picked.gauge.count,24);
+ assert.equal(v.picked.gauge.gap,true);
+ assert.match(dayArchive(v),/Max. um 23:00/);
+ assert.equal(v.days[0].gauge.high,3100);
+});
+
+test('an unsplittable midnight increment is shown once and not credited to either day',async()=>{
+ const {rain,view}=fixture();
+ rain(midnight-H,0);rain(midnight-5*M,3);rain(midnight+5*M,9);rain(midnight+H,10);
+ const v=await view('tag=2026-12-19');
+ assert.deepEqual(v.days.map(d=>d.rain.mm),[1,3]);
+ assert.ok(v.days.every(d=>d.rain.timing||d.rain.partial));
+ assert.equal(v.overlaps.length,1);assert.equal(v.overlaps[0].mm,6);
+ assert.match(historyGraphic(v),/6 mm über Mitternacht/);
+});
+
+test('weekly pagination and direct date lookup retain empty days and support histories older than 72 h',async()=>{
+ const {rain,river,view}=fixture();
+ rain(midnight-16*DAY,0);rain(midnight-16*DAY+H,8);river(midnight-14*DAY,1710);
+ const current=await view();
+ assert.equal(current.days.length,7);
+ assert.equal(current.older,'2026-12-13');
+ assert.equal(current.days[0].rain,undefined);
+ const prev=await view('bis='+current.older);
+ assert.equal(prev.newer,current.today);
+ assert.equal(prev.older,'2026-12-06');
+ const oldest=await view('bis='+prev.older);
+ assert.equal(oldest.days.length,3);assert.equal(oldest.older,null);
+ const d=await view('tag=2026-12-04');
+ assert.equal(d.picked.rain.mm,8);assert.equal(d.picked.gauge,null);
+ assert.equal(d.hourly[0].mm,8);
+ assert.match(dayArchive(d),/aria-current="date"/);
+ const invalid=await view('tag=2026-12-32&bis=<script>&fall=9999999999999');
+ assert.equal(invalid.mode,'recent');assert.equal(invalid.last,current.today);
+ assert.doesNotMatch(historyGraphic(invalid)+dayArchive(invalid),/<script|NaN|undefined/);
+});
+
+test('a late night storm stays one episode, with separate times for first rise and observed high next morning',async()=>{
+ const {rain,river,view,sql}=fixture();
+ for(let i=-48;i<=48;i++){
+  const t=midnight+i*5*M;
+  rain(t,i<0?0:12);
+  river(t,i<4?1500:i<24?1560:i===24?1720:1700);
+ }
+ const first=await view('tag=2026-12-19');
+ assert.equal(first.picked.gauge.high,1500);
+ assert.equal(first.timing.rise.delayMs,20*M);assert.equal(first.timing.peak.delayMs,2*H);
+ assert.equal(first.event.ref,false);
+ assert.match(historyGraphic(first),/Regenphase ansehen/);
+ const event=first.event;
+ sql.prepare("INSERT INTO garden_river_events VALUES(?,?,?,?)").run(event.id,event.start,now,JSON.stringify(event));
+ const next=await view('tag=2026-12-20');
+ assert.equal(next.picked.gauge.high,1720);assert.equal(next.event.id,event.id);
+ assert.ok(next.hourly.every(h=>h.t<=now));
+ const full=await view('fall='+event.start);
+ assert.equal(full.mode,'event');assert.ok(full.start<midnight&&full.end>midnight+2*H);
+ const html=historyGraphic(full);
+ assert.match(html,/20 Min. später/);assert.match(html,/2 Std. später/);
+ assert.match(html,/class="mark peak"/);assert.match(html,/class="mark rise"/);
+});
+
+test('sparse observations remain points, and the 15 minute rule marks gaps',()=>{
+ const points=[0,5,20,35].map(i=>({observed_at:midnight+i*M,level_mm:1650}));
+ assert.equal(gaugeStats(points,midnight,midnight+50*M,now).gap,false);
+ assert.equal(gaugeStats(points,midnight,midnight+51*M,now).gap,true);
+ assert.equal(gaugeStats(points.slice(1,2),midnight+H,now,now),null);
+});
+
+test('fixed examples stay out of daily records and all projected markers disappear on an archived day',async()=>{
+ const {river,rain,view,db}=fixture();
+ const example=await view('fall=02');
+ assert.equal(example.days.length,0);
+ assert.equal(example.timing.peak.delayMs,8*H);
+ assert.ok(example.hourly.some(h=>h.partial&&h.mm===16.5));
+ assert.match(historyGraphic(example),/Feste Referenz · 19,2 mm/);
+ rain(midnight-DAY,0);rain(midnight-DAY+H,3);
+ river(now-H,2000);river(now,2040);river(now+M,4700);
+ const live=await (await analysisPage(db,now)).text();
+ assert.equal(live.match(/class="estimate"/g).length,2);
+ const page=await (await analysisPage(db,now,params('tag=2026-12-19'))).text();
+ assert.doesNotMatch(page,/class="estimate"|4,70 m/);
+ assert.match(page,/name="tag"/);assert.match(page,/3 mm am Haus|3 mm \* am Haus/);
+ assert.equal((await view('tag=2026-12-20')).picked.gauge.high,2040);
+});

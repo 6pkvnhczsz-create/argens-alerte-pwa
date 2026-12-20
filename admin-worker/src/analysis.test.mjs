@@ -122,7 +122,10 @@ test('analysis shows a measured trace, a separate estimate and historical fallba
  assert.doesNotMatch(html,/undefined|NaN|<script/);
  const late=await read(now+16*M);
  assert.match(late,/älter als 15 Minuten/);
- assert.doesNotMatch(late,/≈|<svg/);
+ // The historical plot stays visible, but the live forecast must disappear.
+ assert.doesNotMatch(late,/≈|Bis [0-9:]+ Uhr erwartet|Tendenz steigend/);
+ assert.match(late,/Gemessener Pegel/);
+ assert.equal(late.match(/keine Schätzung/g)?.length,2);
 });
 
 test('home reports and historical analogues stay separate from the model and no stale soil percentage leaks through',async()=>{
