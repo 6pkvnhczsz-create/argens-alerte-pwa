@@ -159,8 +159,8 @@ export async function analysisPage(db,now=Date.now(),params=new URLSearchParams(
   <body><header>
    <div class="spread"><a class="back" href="/">‹ Admin</a><a href="${refresh}">Aktualisieren ↻</a></div>
    <div class="spread"><h1>Analyse!</h1><small>Roquebrune · ${date(now)}</small></div>
-   <nav aria-label="Analyse"><a href="#stundenwerte">Stundenwerte</a><a href="#regen-und-pegel">Regen und Pegel</a><a href="#verlauf">Grafik</a><a href="#archiv">Tagesarchiv</a></nav>
   </header>
+  <nav aria-label="Analyse"><a href="#stundenwerte">Stundenwerte</a><a href="#regen-und-pegel">Regen und Pegel</a><a href="#verlauf">Grafik</a><a href="#archiv">Tagesarchiv</a></nav>
   <main>${outlook(o,now)}${rain}${historyGraphic(v,o,fallback)}${hourTable(v)}${dayArchive(v)}${forecastSummary(stats,o)}
   <section class="background"><h2>Mehr zur Analyse</h2>
    ${conditions(o,local,soil.value,now)}

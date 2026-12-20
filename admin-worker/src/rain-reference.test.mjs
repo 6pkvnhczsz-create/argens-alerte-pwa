@@ -115,9 +115,10 @@ test('old rain bookmarks and Analyse render one dashboard with totals, hourly ch
   for(const [min,mm] of [[10,2],[5,4],[0,6]])db.prepare('INSERT INTO local_rain_history VALUES (?,?,?)').run(now-min*60000,mm,0);
   for(const h of [24,48,72])for(const legacy of [true,false]){
    const html=await local(h,legacy);
-   const header=html.split('<header>')[1].split('</header>')[0];
-   assert.ok(header.includes('<h1>Analyse!</h1>'));
-   for(const link of ['#stundenwerte','#regen-und-pegel','#verlauf','#archiv'])assert.ok(header.includes('href="'+link+'"'));
+   assert.match(html,/<h1>Analyse!<\/h1>/);
+   // A sticky nav inside the short title header would scroll away with the title.
+   const nav=html.match(/<\/header>\s*<nav aria-label="Analyse">(.*?)<\/nav>\s*<main>/s)[1];
+   for(const link of ['#stundenwerte','#regen-und-pegel','#verlauf','#archiv'])assert.ok(nav.includes('href="'+link+'"'));
    for(const link of ['/forecast-models','/rain-events#boden'])assert.ok(html.includes('href="'+link+'"'));
    for(const id of ['regen','jetzt','verlauf','stundenwerte','archiv','prognosen']){
     assert.equal(html.split('id="'+id+'"').length,2);
